@@ -183,7 +183,9 @@ impl App {
         started: f32,
     ) -> EngineResult<Option<Stage>> {
         let found: Vec<Media> = scan.found.lock().expect("found lock").clone();
-        corridor.update(world, frame.dt, &found, &self.root, loader)?;
+        // PALACE_BLANK=1: plain panels only (see Palace::update_pictures).
+        let hang: &[Media] = if engine::env::flag("PALACE_BLANK", false) { &[] } else { &found };
+        corridor.update(world, frame.dt, hang, &self.root, loader)?;
         if self.demo {
             loader.wait_idle();
         }

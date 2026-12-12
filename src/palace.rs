@@ -318,6 +318,11 @@ impl Palace {
     /// Ask for the texture each picture needs from where the eye is, and put
     /// finished ones on the walls (a few a frame).
     pub fn update_pictures(&mut self, world: &mut World, eye: Vec3, focal_px: f32, sync: bool) -> EngineResult<()> {
+        // PALACE_BLANK=1 leaves every picture a plain panel: for screenshots
+        // that leave the machine (reference repaints), so no one's photos do.
+        if engine::env::flag("PALACE_BLANK", false) {
+            return Ok(());
+        }
         // What each picture should show.
         let mut wants: Vec<(usize, usize, Tier, f32)> = Vec::new(); // room, index, tier, priority
         let mut full_candidates: Vec<(f32, usize, usize)> = Vec::new();
