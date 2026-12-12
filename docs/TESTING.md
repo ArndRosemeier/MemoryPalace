@@ -24,3 +24,14 @@ inside a room, a focused picture reaches the full tier.
 ## Runs
 
 See the landing sections below.
+
+## Landing 1 (M1), 2026-12-12
+
+- `cargo test --release`: 11 passed, each under 1 ms. `cargo clippy --release --all-targets -D warnings` clean, `cargo fmt --check` clean.
+- Differential: `index::tests::rows_are_trusted_only_while_the_file_is_unchanged` went red with the
+  mtime condition removed from `Index::get` (`AND ?3 = ?3`), green again with it restored.
+- Verify (Linux, lavapipe, 83 sample files: JPG, HEIC, MOV): `--frames 2600 --shots 300,560,700,1100,1600,2100`.
+  Corridor fills with found pictures (shot 300). Hall door shows the first gallery (700). In the gallery
+  pictures hang framed and lit (1100). Focused picture shows at the full tier (1600, 2100).
+- Found by the verify run: the room beyond a door was unlit. Engine fix in ArndRosemeier/Engine#384;
+  rerun with the fix (local path patch) shows the far room lit (shot 700).
