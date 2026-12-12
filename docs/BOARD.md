@@ -4,10 +4,9 @@ One screen, overwritten in place.
 
 ## Now
 
-- Branch `claude/project-thread-gcalw9` holds milestone 1 (first landing). No `main` yet:
-  the pull request base needs Arnd's choice.
-- Engine PR ArndRosemeier/Engine#384 (lamps behind doorways). After it merges:
-  `cargo update -p engine` here so rooms behind doors are lit.
+- Milestone 1 is on `main` (Arnd: "please always push to main, i do not do git").
+- Engine fix ArndRosemeier/Engine#384 (lamps behind doorways) merged; Cargo.lock follows Engine main.
+- Look pass under way: props from AssetGenerator (picture light, gallery bench).
 
 ## Next
 
