@@ -84,6 +84,7 @@ struct App {
     demo: bool,
     /// The first scan's library, held during the fade into the palace.
     pending_first: Option<Library>,
+    props: std::rc::Rc<palace::Props>,
 }
 
 fn main() -> EngineResult<()> {
@@ -92,7 +93,7 @@ fn main() -> EngineResult<()> {
     std::fs::create_dir_all(&cache).map_err(|e| EngineError::InvalidValue(format!("cannot make the cache folder {}: {e}", cache.display())))?;
     engine::texgen::prepare_in_background(&build::layers());
     let demo = std::env::var("PALACE_DEMO").is_ok_and(|v| v == "1");
-    let mut app = App { root, cache, stage: None, fade: None, notice: None, demo, pending_first: None };
+    let mut app = App { root, cache, stage: None, fade: None, notice: None, demo, pending_first: None, props: std::rc::Rc::new(palace::Props::load()?) };
     let settings = Settings::default().window(1600, 900).vsync(false);
     Engine::run_with_settings("Memory palace", settings, move |world, frame| app.frame(world, frame))
 }
@@ -166,7 +167,7 @@ impl App {
         if lib.media.is_empty() {
             self.notice = Some(format!("No photos or videos found in {}", self.root.display()));
         }
-        let mut palace = Box::new(Palace::new(lib, self.cache.clone()));
+        let mut palace = Box::new(Palace::new(lib, self.cache.clone(), self.props.clone()));
         palace.ensure_around(world, Tree::ROOT)?;
         let walker = start_pose(&palace);
         let demo = self.demo.then(Demo::default);
@@ -234,7 +235,7 @@ impl App {
                 if let Some(lib) = pending.take() {
                     // A changed library: rebuild from the entrance hall.
                     palace.clear(world);
-                    *palace = Palace::new(lib, self.cache.clone());
+                    *palace = Palace::new(lib, self.cache.clone(), self.props.clone());
                     palace.ensure_around(world, Tree::ROOT)?;
                     *walker = start_pose(palace);
                 }

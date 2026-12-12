@@ -35,3 +35,11 @@ See the landing sections below.
   pictures hang framed and lit (1100). Focused picture shows at the full tier (1600, 2100).
 - Found by the verify run: the room beyond a door was unlit. Engine fix in ArndRosemeier/Engine#384;
   rerun with the fix (local path patch) shows the far room lit (shot 700).
+
+## Landing 2 (look pass 1), 2026-12-12
+
+- `cargo test --release`: 11 passed. clippy `-D warnings` and `cargo fmt --check` clean.
+- Verify `PALACE_BLANK=1 PALACE_DEMO=1 --frames 1110 --shots 560,800,1100` passed (2 checks).
+  Shot 800 (gallery): marble floor with reflections, picture light and cone on every frame,
+  bench. An earlier run got stuck in the hall: the bench stood where the visitor starts;
+  benches now go only in rooms with pictures, and halls get wall washes instead.

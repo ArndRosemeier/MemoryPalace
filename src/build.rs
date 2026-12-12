@@ -31,11 +31,11 @@ pub struct Style {
 
 pub fn gallery() -> Style {
     Style {
-        wall: rgb(214, 196, 168),
-        floor: rgb(232, 226, 214),
+        wall: rgb(176, 152, 122),
+        floor: rgb(236, 230, 220),
         ceiling: rgb(236, 228, 212),
         stone: rgb(222, 212, 192),
-        frame: rgb(150, 102, 58),
+        frame: rgb(196, 150, 72),
         mat: rgb(238, 234, 224),
     }
 }
@@ -183,13 +183,14 @@ fn flat(plan: &Plan, y: f32, up: bool, color: Color) -> EngineResult<Mesh> {
 
 /// Texture and finish each mesh. Layers are generated once and shared.
 pub fn dress(m: &mut RoomMeshes) -> EngineResult<()> {
-    texgen::layer(FacadeLayer::Plaster).apply_scaled(&mut m.walls, 2.5)?;
+    texgen::layer(FacadeLayer::Stucco).apply_scaled(&mut m.walls, 2.0)?;
     texgen::layer(FacadeLayer::Plaster).apply_scaled(&mut m.ceiling, 3.0)?;
-    texgen::layer(FacadeLayer::Granite).apply_scaled(&mut m.floor, 2.4)?;
+    texgen::layer(FacadeLayer::Marble).apply_scaled(&mut m.floor, 2.4)?;
     texgen::layer(FacadeLayer::Limestone).apply_scaled(&mut m.stone, 1.6)?;
     texgen::layer(MedievalLayer::Oak).apply_scaled(&mut m.frames, 0.6)?;
-    m.floor.set_surface_material(SurfaceMaterial { roughness: 0.18, ..SurfaceMaterial::default() });
-    m.frames.set_surface_material(SurfaceMaterial { roughness: 0.45, ..SurfaceMaterial::default() });
+    // Gilded: the oak grain shows through as worn gold leaf.
+    m.floor.set_surface_material(SurfaceMaterial { roughness: 0.1, ..SurfaceMaterial::default() });
+    m.frames.set_surface_material(SurfaceMaterial { roughness: 0.32, metallic: 0.85, ..SurfaceMaterial::default() });
     m.mats.set_surface_material(SurfaceMaterial { roughness: 0.9, ..SurfaceMaterial::default() });
     Ok(())
 }

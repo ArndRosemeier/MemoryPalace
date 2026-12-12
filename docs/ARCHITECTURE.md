@@ -12,6 +12,7 @@
 | Build, link and take down rooms in the world | `Palace::ensure_around` | `create_portal` / `spawn` for rooms elsewhere |
 | Decode a picture at a tier | `images::load` via the `Loader` thread pool | decoding on the main thread |
 | Choose the tier a picture shows | `Palace::update_pictures` | swapping textures elsewhere |
+| Furnish a room (picture lights, benches) | `Palace::raise` with `Props` (GLBs from AssetGenerator in `assets/props/`, instanced) | spawning props per picture one by one |
 | Move the visitor | `Walker` (+ `world.travel` for portals) | setting the camera by hand |
 
 ## Modules

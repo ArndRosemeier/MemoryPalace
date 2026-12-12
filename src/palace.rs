@@ -61,6 +61,24 @@ pub struct Room {
     pub pictures: Vec<Picture>,
     entities: Vec<EntityId>,
     lamps: Vec<LampId>,
+    /// Things standing in the room the visitor walks round (benches), as
+    /// world (x, z) segments.
+    obstacles: Vec<(Vec2, Vec2)>,
+}
+
+/// Furnishings made in AssetGenerator (specs `prop_gallery_*`), loaded once.
+pub struct Props {
+    light: ModelScene,
+    bench: ModelScene,
+}
+
+impl Props {
+    pub fn load() -> EngineResult<Props> {
+        Ok(Props {
+            light: Model::load_scene_bytes(include_bytes!("../assets/props/prop_gallery_picture_light.glb"))?,
+            bench: Model::load_scene_bytes(include_bytes!("../assets/props/prop_gallery_bench.glb"))?,
+        })
+    }
 }
 
 impl Room {
@@ -82,6 +100,7 @@ pub struct Palace {
     /// Decoded pictures waiting for a swap slot.
     ready: Vec<crate::loader::Done>,
     pub stats: Stats,
+    props: std::rc::Rc<Props>,
 }
 
 #[derive(Default, Clone, Copy, serde::Serialize)]
@@ -94,9 +113,10 @@ pub struct Stats {
 }
 
 impl Palace {
-    pub fn new(lib: Library, cache: PathBuf) -> Palace {
+    pub fn new(lib: Library, cache: PathBuf, props: std::rc::Rc<Props>) -> Palace {
         let tree = crate::layout::build(&lib);
         Palace {
+            props,
             lib,
             tree,
             loader: Loader::new(cache),
@@ -204,13 +224,70 @@ impl Palace {
             let media = n.items[hg.slot];
             pictures.push(self.hang_placeholder(world, origin, hg, media)?);
         }
-        let lamps = light(world, &plan, origin)?;
-        let mut room = Room { node, cell, origin, plan, doors, pictures, entities, lamps };
+        let mut lamps = light(world, &plan, origin, pictures.is_empty())?;
+        // A brass picture light over every picture, each with its own warm cone.
+        let mut light_places = Vec::new();
+        for p in &pictures {
+            let top = p.center + Vec3::Y * (p.h * 0.5 + plan::FRAME + plan::MAT + 0.02);
+            let stretch = (p.w * 0.55 / 0.46).clamp(0.8, 1.7);
+            light_places.push(pose(top + p.normal * 0.004, p.normal).with_stretch(Vec3::new(stretch, 1.0, 1.0)));
+            // The cone starts a little out from the hood, so it spreads over
+            // the whole picture rather than burning a spot at its top edge.
+            let at = top + p.normal * 0.32 + Vec3::Y * 0.12;
+            let aim = p.center - Vec3::Y * (p.h * 0.2);
+            lamps.push(world.add_lamp(Lamp::spot(at, (aim - at).normalize(), 72.0, rgb(255, 206, 150), 1.3, p.h + 1.8))?);
+        }
+        if !light_places.is_empty() {
+            for part in &self.props.light.parts {
+                let e = world.spawn_instanced(part.clone());
+                world.set_instances(e, &light_places)?;
+                entities.push(e);
+            }
+        }
+        // Benches only where there is something to sit and look at.
+        let obstacles = if pictures.is_empty() { Vec::new() } else { self.place_benches(world, &plan, origin, &mut entities)? };
+        let mut room = Room { node, cell, origin, plan, doors, pictures, entities, lamps, obstacles };
         for d in &mut room.doors {
             d.veil = Some(veil(world, d)?);
         }
         self.rooms.insert(node, room);
         Ok(())
+    }
+
+    /// Benches down the middle of a room big enough to sit in.
+    fn place_benches(&self, world: &mut World, plan: &Plan, origin: Vec3, entities: &mut Vec<EntityId>) -> EngineResult<Vec<(Vec2, Vec2)>> {
+        let (lo, hi) = bounds(plan);
+        let size = hi - lo;
+        let mut segs = Vec::new();
+        if size.min_element() < 6.0 {
+            return Ok(segs);
+        }
+        let c = (lo + hi) * 0.5;
+        let along_x = size.x >= size.y;
+        let long = size.max_element();
+        let count = ((long - 4.0) / 8.0).floor().clamp(1.0, 4.0) as usize;
+        let mut places = Vec::new();
+        for k in 0..count {
+            let t = (k as f32 + 0.5) / count as f32 - 0.5;
+            let off = t * (long - 6.0).max(0.0);
+            let local = if along_x { Vec2::new(c.x + off, c.y) } else { Vec2::new(c.x, c.y + off) };
+            let at = origin + Vec3::new(local.x, 0.0, local.y);
+            // The bench's length runs along the room.
+            let yaw = if along_x { 0.0 } else { 90.0 };
+            places.push(Place::new(at.x, 0.0, at.z).with_yaw_deg(yaw));
+            let (hx, hz) = if along_x { (0.8, 0.3) } else { (0.3, 0.8) };
+            let p = Vec2::new(at.x, at.z);
+            let corners = [p + Vec2::new(-hx, -hz), p + Vec2::new(hx, -hz), p + Vec2::new(hx, hz), p + Vec2::new(-hx, hz)];
+            for i in 0..4 {
+                segs.push((corners[i], corners[(i + 1) % 4]));
+            }
+        }
+        for part in &self.props.bench.parts {
+            let e = world.spawn_instanced(part.clone());
+            world.set_instances(e, &places)?;
+            entities.push(e);
+        }
+        Ok(segs)
     }
 
     fn hang_placeholder(&self, world: &mut World, origin: Vec3, hg: &Hung, media: usize) -> EngineResult<Picture> {
@@ -481,6 +558,7 @@ impl Palace {
                 segs.push((o + a + d * s0, o + a + d * s1));
             }
         }
+        segs.extend(room.obstacles.iter().copied());
         for d in &room.doors {
             if d.portal.is_none() {
                 let side = Vec3::Y.cross(d.normal) * (DOOR_W * 0.5);
@@ -514,29 +592,31 @@ fn veil(world: &mut World, d: &Door) -> EngineResult<EntityId> {
     world.place(m, Place::new(c.x, c.y, c.z).with_yaw_deg(yaw_of(d.normal)))
 }
 
-/// Warm picture lights along the walls and a soft fill from the ceiling.
-fn light(world: &mut World, plan: &Plan, origin: Vec3) -> EngineResult<Vec<LampId>> {
-    let mut lamps = Vec::new();
-    let warm = rgb(255, 214, 160);
-    let perimeter: f32 = (0..plan.floor.len()).map(|e| plan.edge_len(e)).sum();
-    let spacing = (perimeter / 18.0).max(4.5);
-    for e in 0..plan.floor.len() {
-        let (a, _) = plan.edge(e);
-        let (d, n) = plan.edge_frame(e);
-        let len = plan.edge_len(e);
-        let count = (len / spacing).floor().max(1.0) as usize;
-        for k in 0..count {
-            let s = len * (k as f32 + 0.5) / count as f32;
-            let wall = a + d * s;
-            let from = wall + n * 1.6;
-            let pos = origin + Vec3::new(from.x, plan.height - 0.5, from.y);
-            let aim = origin + Vec3::new(wall.x, plan::EYE_ROW, wall.y);
-            lamps.push(world.add_lamp(Lamp::spot(pos, (aim - pos).normalize(), 62.0, warm, 9.0, plan.height + 6.0))?);
-        }
-    }
-    let (lo, hi) = plan.floor.iter().fold((Vec2::splat(f32::MAX), Vec2::splat(f32::MIN)), |(lo, hi), p| (lo.min(*p), hi.max(*p)));
+/// A dim fill from the ceiling. Pictures carry their own lights; a room
+/// without pictures (a hall of doors) gets warm washes along its walls.
+fn light(world: &mut World, plan: &Plan, origin: Vec3, wash_walls: bool) -> EngineResult<Vec<LampId>> {
+    let (lo, hi) = bounds(plan);
     let c = (lo + hi) * 0.5;
     let size = (hi - lo).length();
-    lamps.push(world.add_lamp(Lamp::point(origin + Vec3::new(c.x, plan.height - 0.8, c.y), rgb(255, 228, 190), 4.0, size))?);
+    let mut lamps = vec![world.add_lamp(Lamp::point(origin + Vec3::new(c.x, plan.height - 0.8, c.y), rgb(255, 222, 180), 1.6, size))?];
+    if wash_walls {
+        for e in 0..plan.floor.len() {
+            let (a, _) = plan.edge(e);
+            let (d, n) = plan.edge_frame(e);
+            let len = plan.edge_len(e);
+            let count = (len / 4.5).floor().max(1.0) as usize;
+            for k in 0..count {
+                let wall = a + d * (len * (k as f32 + 0.5) / count as f32);
+                let from = wall + n * 1.4;
+                let pos = origin + Vec3::new(from.x, plan.height - 0.4, from.y);
+                let aim = origin + Vec3::new(wall.x, 1.4, wall.y);
+                lamps.push(world.add_lamp(Lamp::spot(pos, (aim - pos).normalize(), 70.0, rgb(255, 210, 160), 6.0, plan.height + 5.0))?);
+            }
+        }
+    }
     Ok(lamps)
+}
+
+fn bounds(plan: &Plan) -> (Vec2, Vec2) {
+    plan.floor.iter().fold((Vec2::splat(f32::MAX), Vec2::splat(f32::MIN)), |(lo, hi), p| (lo.min(*p), hi.max(*p)))
 }
