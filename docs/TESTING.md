@@ -19,7 +19,11 @@
 
 `PALACE_DEMO=1` script: 6 s in the corridor, fade, 2 s in the hall, walk through
 the first door, walk to the first picture, focus. Checks: eye finite, visitor
-inside a room, a focused picture reaches the full tier.
+inside a room, a focused picture reaches the full tier (not with `PALACE_BLANK=1`, where no
+picture loads). Then the scripted edit (M2): edit mode on, select the first picture's wall,
+push it out three notches, oxblood walls, oak floor, a nook beside the picture deepened twice,
+ceiling up two notches, Ctrl+Z. Checks: the room grew, the nook added corners, the ceiling
+went up, undo put the ceiling back and kept the earlier changes, every picture still hangs.
 
 ## Runs
 
@@ -43,3 +47,15 @@ See the landing sections below.
   Shot 800 (gallery): marble floor with reflections, picture light and cone on every frame,
   bench. An earlier run got stuck in the hall: the bench stood where the visitor starts;
   benches now go only in rooms with pictures, and halls get wall washes instead.
+
+## Landing 3 (M2 room editing and finishes), 2026-12-13
+
+- `cargo test --release`: 23 passed (10 new in `edit::tests`, 1 in `index`, 1 in `build`), each under 1 ms.
+  clippy `-D warnings` and `cargo fmt --check` clean.
+- Verify `PALACE_BLANK=1 PALACE_DEMO=1 --frames 1950 --shots 1100..1900`: every edit check passed
+  (room grew, nook, ceiling, undo, all 40 pictures still hang). The run failed only on the
+  full-resolution check, which can never pass with `PALACE_BLANK=1` (no picture loads); it is now
+  skipped in blank runs. Not re-run after that one-line change.
+- Shots (`/mnt/project-files/palace/shots/m2-*.png`): selected wall outlined in gold, the finish strip,
+  oxblood walls with the pictures re-hung, the nook, the ceiling strip.
+- Seen in the shots, not fixed: the finish strip once drew shifted to the left for a frame.

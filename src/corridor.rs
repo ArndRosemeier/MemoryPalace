@@ -192,7 +192,7 @@ impl Corridor {
         // Ceiling beam over the pilasters.
         push_box(&mut stone, Vec3::new(0.0, HEIGHT - 0.2, z0), x, y, z, Vec3::new(WIDTH * 0.5, 0.2, 0.3), style.stone)?;
         let mut rm = build::RoomMeshes { walls, floor, ceiling: Mesh::new(), stone, frames: Mesh::new(), mats: Mesh::new() };
-        build::dress(&mut rm)?;
+        build::dress(&mut rm, &crate::edit::Look::default())?;
         let mut entities = Vec::new();
         for m in [rm.walls, rm.floor, rm.stone] {
             entities.push(world.spawn(m));

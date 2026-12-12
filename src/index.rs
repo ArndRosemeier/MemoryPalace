@@ -59,6 +59,9 @@ impl Index {
             .map_err(|e| e.to_string())?;
             db.pragma_update(None, "user_version", SCHEMA_VERSION).map_err(|e| e.to_string())?;
         }
+        // Room shapes the visitor made (edit.rs), by room key. Kept across
+        // schema changes of `files`: they are the visitor's own work.
+        db.execute_batch("CREATE TABLE IF NOT EXISTS rooms (key TEXT PRIMARY KEY, shape TEXT NOT NULL);").map_err(|e| e.to_string())?;
         db.pragma_update(None, "journal_mode", "WAL").map_err(|e| e.to_string())?;
         Ok(Index { db })
     }
@@ -132,6 +135,18 @@ impl Index {
         Ok(gone.len())
     }
 
+    /// Every stored room shape: (room key, shape JSON).
+    pub fn rooms(&self) -> Result<Vec<(String, String)>, String> {
+        let mut st = self.db.prepare_cached("SELECT key, shape FROM rooms").map_err(|e| e.to_string())?;
+        let rows = st.query_map([], |r| Ok((r.get(0)?, r.get(1)?))).map_err(|e| e.to_string())?;
+        rows.collect::<Result<_, _>>().map_err(|e| e.to_string())
+    }
+
+    pub fn put_room(&self, key: &str, shape: &str) -> Result<(), String> {
+        self.db.execute("INSERT OR REPLACE INTO rooms (key, shape) VALUES (?1, ?2)", params![key, shape]).map_err(|e| e.to_string())?;
+        Ok(())
+    }
+
     /// Run `f` in one transaction (thousands of puts in one commit).
     pub fn batch<T>(&self, f: impl FnOnce(&Index) -> Result<T, String>) -> Result<T, String> {
         self.db.execute_batch("BEGIN").map_err(|e| e.to_string())?;
@@ -203,6 +218,17 @@ pub fn fnv(bytes: &[u8]) -> u64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn room_shapes_are_kept_by_key() {
+        let ix = Index::in_memory().unwrap();
+        ix.put_room("Entrance hall", "{\"a\":1}").unwrap();
+        ix.put_room("Entrance hall", "{\"a\":2}").unwrap();
+        ix.put_room("Entrance hall/2010-07", "{}").unwrap();
+        let mut rooms = ix.rooms().unwrap();
+        rooms.sort();
+        assert_eq!(rooms, vec![("Entrance hall".to_string(), "{\"a\":2}".to_string()), ("Entrance hall/2010-07".to_string(), "{}".to_string())]);
+    }
 
     #[test]
     fn rows_are_trusted_only_while_the_file_is_unchanged() {

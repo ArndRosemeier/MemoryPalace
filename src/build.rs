@@ -181,21 +181,131 @@ fn flat(plan: &Plan, y: f32, up: bool, color: Color) -> EngineResult<Mesh> {
     Ok(m)
 }
 
+/// One finish a visitor can give walls, a floor or a ceiling: an Engine
+/// texture layer, its tile size, a tint (vertex colour) and a gloss.
+#[derive(Clone, Copy)]
+pub struct Finish {
+    pub name: &'static str,
+    pub layer: texgen::Layer,
+    pub tile: f32,
+    pub tint: Color,
+    pub roughness: f32,
+}
+
+/// Which surfaces of a room a finish is for.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Surface {
+    Walls,
+    Floor,
+    Ceiling,
+}
+
+fn fin(name: &'static str, layer: impl Into<texgen::Layer>, tile: f32, tint: Color, roughness: f32) -> Finish {
+    Finish { name, layer: layer.into(), tile, tint, roughness }
+}
+
+/// The finishes offered for a surface, the default first.
+pub fn finishes(surface: Surface) -> Vec<Finish> {
+    use FacadeLayer as F;
+    use MedievalLayer as M;
+    match surface {
+        Surface::Walls => vec![
+            fin("Warm stucco", F::Stucco, 2.0, rgb(176, 152, 122), 0.9),
+            fin("Cream plaster", F::Plaster, 3.0, rgb(232, 218, 190), 0.9),
+            fin("Sage plaster", F::Plaster, 3.0, rgb(140, 158, 128), 0.9),
+            fin("Oxblood plaster", F::Plaster, 3.0, rgb(128, 46, 40), 0.85),
+            fin("Midnight plaster", F::Plaster, 3.0, rgb(44, 56, 88), 0.85),
+            fin("Limewash", M::Limewash, 2.4, rgb(240, 236, 226), 0.95),
+            fin("Limestone", F::Limestone, 3.0, rgb(255, 255, 255), 0.8),
+            fin("Sandstone", F::Sandstone, 2.4, rgb(255, 255, 255), 0.85),
+            fin("Red brick", F::BrickRed, 2.25, rgb(255, 255, 255), 0.9),
+            fin("White brick", F::BrickWhite, 2.25, rgb(255, 255, 255), 0.9),
+            fin("Half-timber", F::Timber, 2.4, rgb(255, 255, 255), 0.85),
+            fin("Marble", F::Marble, 2.4, rgb(255, 255, 255), 0.15),
+            fin("Granite", F::Granite, 2.4, rgb(255, 255, 255), 0.2),
+        ],
+        Surface::Floor => vec![
+            fin("Cream marble", F::Marble, 2.4, rgb(236, 230, 220), 0.1),
+            fin("Granite", F::Granite, 2.4, rgb(255, 255, 255), 0.15),
+            fin("Oak boards", M::Boards, 2.0, rgb(214, 178, 132), 0.5),
+            fin("Flagstone", M::Flagstone, 2.4, rgb(255, 255, 255), 0.8),
+            fin("Limestone", F::Limestone, 3.0, rgb(255, 255, 255), 0.45),
+            fin("Cobbles", M::Cobbles, 2.1, rgb(255, 255, 255), 0.8),
+        ],
+        Surface::Ceiling => vec![
+            fin("White plaster", F::Plaster, 3.0, rgb(236, 228, 212), 0.95),
+            fin("Warm stucco", F::Stucco, 2.0, rgb(214, 196, 168), 0.95),
+            fin("Oak boards", M::Boards, 2.0, rgb(190, 154, 112), 0.6),
+            fin("Limestone", F::Limestone, 3.0, rgb(255, 255, 255), 0.85),
+            fin("Midnight blue", F::Plaster, 3.0, rgb(30, 40, 72), 0.9),
+        ],
+    }
+}
+
+/// A finish by name; `Err` names the unknown one (a damaged database).
+pub fn finish(surface: Surface, name: &str) -> Result<Finish, String> {
+    finishes(surface).into_iter().find(|f| f.name == name).ok_or_else(|| format!("unknown {surface:?} finish {name:?}"))
+}
+
+/// The style (vertex tints) for a room's finishes.
+pub fn style(look: &crate::edit::Look) -> Result<Style, String> {
+    let g = gallery();
+    Ok(Style {
+        wall: finish(Surface::Walls, &look.walls)?.tint,
+        floor: finish(Surface::Floor, &look.floor)?.tint,
+        ceiling: finish(Surface::Ceiling, &look.ceiling)?.tint,
+        ..g
+    })
+}
+
 /// Texture and finish each mesh. Layers are generated once and shared.
-pub fn dress(m: &mut RoomMeshes) -> EngineResult<()> {
-    texgen::layer(FacadeLayer::Stucco).apply_scaled(&mut m.walls, 2.0)?;
-    texgen::layer(FacadeLayer::Plaster).apply_scaled(&mut m.ceiling, 3.0)?;
-    texgen::layer(FacadeLayer::Marble).apply_scaled(&mut m.floor, 2.4)?;
+pub fn dress(m: &mut RoomMeshes, look: &crate::edit::Look) -> EngineResult<()> {
+    let bad = EngineError::InvalidValue;
+    for (mesh, f) in [
+        (&mut m.walls, finish(Surface::Walls, &look.walls).map_err(bad)?),
+        (&mut m.floor, finish(Surface::Floor, &look.floor).map_err(bad)?),
+        (&mut m.ceiling, finish(Surface::Ceiling, &look.ceiling).map_err(bad)?),
+    ] {
+        texgen::layer(f.layer).apply_scaled(mesh, f.tile)?;
+        mesh.set_surface_material(SurfaceMaterial { roughness: f.roughness, ..SurfaceMaterial::default() });
+    }
     texgen::layer(FacadeLayer::Limestone).apply_scaled(&mut m.stone, 1.6)?;
     texgen::layer(MedievalLayer::Oak).apply_scaled(&mut m.frames, 0.6)?;
     // Gilded: the oak grain shows through as worn gold leaf.
-    m.floor.set_surface_material(SurfaceMaterial { roughness: 0.1, ..SurfaceMaterial::default() });
     m.frames.set_surface_material(SurfaceMaterial { roughness: 0.32, metallic: 0.85, ..SurfaceMaterial::default() });
     m.mats.set_surface_material(SurfaceMaterial { roughness: 0.9, ..SurfaceMaterial::default() });
     Ok(())
 }
 
-/// The layers `dress` uses, to generate behind the loading screen.
+/// Every layer a room can use, to generate in the background at start
+/// (the defaults first, so the first room never waits for the rest).
 pub fn layers() -> Vec<texgen::Layer> {
-    vec![FacadeLayer::Plaster.into(), FacadeLayer::Granite.into(), FacadeLayer::Limestone.into(), MedievalLayer::Oak.into()]
+    let mut out: Vec<texgen::Layer> =
+        vec![FacadeLayer::Stucco.into(), FacadeLayer::Marble.into(), FacadeLayer::Plaster.into(), FacadeLayer::Limestone.into(), MedievalLayer::Oak.into()];
+    for s in [Surface::Walls, Surface::Floor, Surface::Ceiling] {
+        for f in finishes(s) {
+            if !out.contains(&f.layer) {
+                out.push(f.layer);
+            }
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_default_finish_exists_and_names_are_unique() {
+        style(&crate::edit::Look::default()).unwrap();
+        for s in [Surface::Walls, Surface::Floor, Surface::Ceiling] {
+            let names: Vec<&str> = finishes(s).iter().map(|f| f.name).collect();
+            let mut sorted = names.clone();
+            sorted.sort();
+            sorted.dedup();
+            assert_eq!(sorted.len(), names.len(), "{s:?}");
+        }
+        assert!(finish(Surface::Floor, "Lava").is_err());
+    }
 }

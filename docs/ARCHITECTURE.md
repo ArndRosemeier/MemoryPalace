@@ -8,6 +8,10 @@
 | Remember facts about a file | `Index` (`src/index.rs`), keyed by relative path + size + mtime | a second cache file |
 | Decide which rooms exist and what they hold | `layout::build` → `Tree` | room logic in the renderer |
 | Shape a room (floor polygon, doors, where pictures hang) | `plan::plan_room` → `Plan` | placing pictures outside a plan |
+| Change a room the visitor shapes (walls, corners, ceiling, nooks) | an `edit::` operation (`nudge`, `move_wall`, `move_corner`, `nook`, `move_ceiling`), `Shape::check`, then `Palace::reshape` (fits pictures with `plan::fit`, rebuilds the room, keeps loaded pictures) | editing `Room::plan` or meshes in place |
+| Store a room's shape and finishes | `Palace::save` → `Index::put_room` (table `rooms`, key = room names from the entrance hall down) | another file next to the index |
+| Offer finishes for walls, floor, ceiling | `build::finishes(Surface)`; a room's `edit::Look` names them | colours or layers chosen elsewhere |
+| Turn input into edits (Tab, pick, wheel, Ctrl+Z, swatch strip, outlines) | `Editor::frame` (`src/editor.rs`) | edit input in `main.rs` |
 | Turn a plan into meshes and looks | `build::room_meshes` + `build::dress` | ad-hoc meshes for room parts |
 | Build, link and take down rooms in the world | `Palace::ensure_around` | `create_portal` / `spawn` for rooms elsewhere |
 | Decode a picture at a tier | `images::load` via the `Loader` thread pool | decoding on the main thread |
@@ -17,12 +21,14 @@
 
 ## Modules
 
-- `main.rs`: stages (first-visit loading walk, walking), fades, input, HUD, demo script.
+- `main.rs`: stages (first-visit loading walk, walking), fades, walking input, HUD, demo script (walk, then a scripted edit).
 - `library.rs`: media kinds, scan (walkdir, parallel header reads, Live Photo pairing), EXIF.
 - `index.rs`: SQLite index (rusqlite, WAL), cache folder location.
 - `layout.rs`: grouping into a tree of halls and galleries.
 - `plan.rs`: room polygons (CCW in x/z), doors, hanging, triangulation.
-- `build.rs`: room meshes (walls, skirting, cornice, stone door surrounds, frames, mats), texture layers.
+- `build.rs`: room meshes (walls, skirting, cornice, stone door surrounds, frames, mats), finishes and texture layers.
+- `edit.rs`: room shapes the visitor makes: wall, corner, ceiling and nook operations, checks, picking. Pure, tested.
+- `editor.rs`: edit mode input: hover outline, selection, wheel notches, undo, finish swatches, debounced saves.
 - `palace.rs`: rooms on a hidden 160 m grid in one space, portals between door pairs, lamps, picture tiers.
 - `loader.rs`: low-priority decode threads, nearest-first queue.
 - `images.rs`: HEIC (heif-oxide) and JPEG/PNG/WebP (image) decoding, EXIF orientation, thumbnail cache.

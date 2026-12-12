@@ -4,13 +4,12 @@ One screen, overwritten in place.
 
 ## Now
 
-- Milestone 1 is on `main` (Arnd: "please always push to main, i do not do git").
-- Engine fix ArndRosemeier/Engine#384 (lamps behind doorways) merged; Cargo.lock follows Engine main.
-- Look pass 1 landed: brass picture light + warm cone over every picture, velvet benches
-  (AssetGenerator #271), gilded frames, stucco walls, marble floor (Engine #387).
-- Next: M2 room editing (Arnd agreed: click to select, mouse wheel moves it toward/away;
-  walls, ceiling, corners, nooks; Ctrl+Z; shapes saved in the index) and a texture picker
-  for walls, floor and ceiling (Arnd: "We should provide a selection.").
+- M1 and look pass 1 are on `main` (Arnd: "please always push to main, i do not do git").
+- M2 room editing landed: Tab, click to select (outline on hover), wheel moves walls,
+  corners, ceiling and nooks away or towards you, Ctrl+Z, finishes strip for walls, floor
+  and ceiling; shapes and finishes saved per room in the library database.
+- Open questions for Arnd: per-wall finishes or per room (now per room); a denser hang when
+  a room shrinks below its pictures (now: two rows, then refuse with a reason).
 
 ## Next
 
@@ -20,8 +19,10 @@ One screen, overwritten in place.
   marble veins, halls lit by sconces. Props come from AssetGenerator specs.
 - CI: the Engine is a private git dependency, so a CI job needs a token with read
   access to it before fmt/clippy/tests can run on GitHub.
-- M2 editing walls and nooks, M3 rooms from queries, M4 video (FFmpeg + engine
+- M3 rooms from queries (and creating rooms in the world), M4 video (FFmpeg + engine
   texture update in place), M5 polish.
+- Editing follow-ups: snap corners to right angles, move doors along walls, finishes
+  from AssetGenerator (panelling, damask).
 
 ## Traps
 

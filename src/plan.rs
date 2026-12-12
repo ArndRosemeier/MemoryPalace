@@ -24,7 +24,7 @@ pub const GAP: f32 = 0.55;
 pub const EYE_ROW: f32 = 1.62;
 
 /// A door on a wall edge.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Door {
     pub edge: usize,
     /// Distance of the door's centre from the edge's start.
@@ -125,6 +125,18 @@ impl Plan {
         runs
     }
 
+    /// Distance from `p` to the nearest wall line segment.
+    pub fn wall_distance(&self, p: Vec2) -> f32 {
+        (0..self.floor.len())
+            .map(|i| {
+                let (a, b) = self.edge(i);
+                let ab = b - a;
+                let t = ((p - a).dot(ab) / ab.length_squared().max(1e-9)).clamp(0.0, 1.0);
+                (a + ab * t - p).length()
+            })
+            .fold(f32::MAX, f32::min)
+    }
+
     pub fn contains(&self, p: Vec2) -> bool {
         let mut inside = false;
         let n = self.floor.len();
@@ -177,8 +189,25 @@ pub fn plan_room(needs: &Needs) -> Plan {
         plan.doors.push(Door { edge: 0, at: w * 0.5 });
     }
     place_child_doors(&mut plan, needs.child_doors, needs.has_back_door);
-    hang(&mut plan, &sizes, two_rows);
+    assert!(hang(&mut plan, &sizes, two_rows), "room too small for its pictures (planner bug)");
     plan
+}
+
+/// Hang pictures on a given floor, height and doors (a room the visitor
+/// shaped): one row if they fit, else two rows if the room is high enough.
+/// `Err` says why they do not fit.
+pub fn fit(floor: Vec<Vec2>, height: f32, doors: Vec<Door>, aspects: &[f32]) -> Result<Plan, String> {
+    let sizes: Vec<(f32, f32)> = aspects.iter().map(|&a| picture_size(a)).collect();
+    for two_rows in [false, true] {
+        if two_rows && height < 4.6 {
+            break;
+        }
+        let mut plan = Plan { floor: floor.clone(), height, doors: doors.clone(), hung: vec![] };
+        if hang(&mut plan, &sizes, two_rows) {
+            return Ok(plan);
+        }
+    }
+    Err(format!("not enough wall for {} pictures", aspects.len()))
 }
 
 /// Child doors spread over the far wall first, then the side walls, then
@@ -230,8 +259,8 @@ fn place_child_doors(plan: &mut Plan, n: usize, back: bool) {
 }
 
 /// Hang pictures along the free runs of every wall, in order, starting on
-/// the left wall as one walks in.
-fn hang(plan: &mut Plan, sizes: &[(f32, f32)], two_rows: bool) {
+/// the left wall as one walks in. False when they do not all fit.
+fn hang(plan: &mut Plan, sizes: &[(f32, f32)], two_rows: bool) -> bool {
     let n_edges = plan.floor.len();
     // Columns: one picture, or two stacked when the room hangs two rows.
     let mut columns: Vec<Vec<usize>> = Vec::new();
@@ -251,7 +280,9 @@ fn hang(plan: &mut Plan, sizes: &[(f32, f32)], two_rows: bool) {
     for k in 0..n_edges {
         let e = (n_edges - 1 + k) % n_edges; // start on edge 3 (the left wall)
         for (a, b) in plan.free_runs(e, CORNER) {
-            runs.push((e, a, b));
+            if b > a {
+                runs.push((e, a, b));
+            }
         }
     }
     let mut next = 0;
@@ -299,7 +330,7 @@ fn hang(plan: &mut Plan, sizes: &[(f32, f32)], two_rows: bool) {
             s += w + gap;
         }
     }
-    assert_eq!(next, columns.len(), "room too small for its pictures (planner bug)");
+    next == columns.len()
 }
 
 /// Triangulate a simple polygon (ear clipping). Returns index triples,

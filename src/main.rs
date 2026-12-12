@@ -6,6 +6,8 @@
 
 mod build;
 mod corridor;
+mod edit;
+mod editor;
 mod images;
 mod index;
 mod layout;
@@ -85,6 +87,7 @@ struct App {
     /// The first scan's library, held during the fade into the palace.
     pending_first: Option<Library>,
     props: std::rc::Rc<palace::Props>,
+    editor: editor::Editor,
 }
 
 fn main() -> EngineResult<()> {
@@ -93,7 +96,17 @@ fn main() -> EngineResult<()> {
     std::fs::create_dir_all(&cache).map_err(|e| EngineError::InvalidValue(format!("cannot make the cache folder {}: {e}", cache.display())))?;
     engine::texgen::prepare_in_background(&build::layers());
     let demo = std::env::var("PALACE_DEMO").is_ok_and(|v| v == "1");
-    let mut app = App { root, cache, stage: None, fade: None, notice: None, demo, pending_first: None, props: std::rc::Rc::new(palace::Props::load()?) };
+    let mut app = App {
+        root,
+        cache,
+        stage: None,
+        fade: None,
+        notice: None,
+        demo,
+        pending_first: None,
+        props: std::rc::Rc::new(palace::Props::load()?),
+        editor: editor::Editor::default(),
+    };
     let settings = Settings::default().window(1600, 900).vsync(false);
     Engine::run_with_settings("Memory palace", settings, move |world, frame| app.frame(world, frame))
 }
@@ -258,8 +271,8 @@ impl App {
         }
 
         match demo {
-            Some(d) => d.drive(world, frame, palace, walker)?,
-            None => drive(world, frame, palace, walker),
+            Some(d) => d.drive(world, frame, palace, walker, &mut self.editor)?,
+            None => drive(world, frame, palace, walker, self.editor.on),
         }
         // Through a door: the portal moves the eye to the room beyond.
         let mut eye = walker.eye();
@@ -278,6 +291,10 @@ impl App {
 
         let focal_px = frame.height as f32 * 0.5 / (FOV.to_radians() * 0.5).tan();
         palace.update_pictures(world, eye, focal_px, demo.is_some())?;
+        self.editor.frame(world, frame, palace, walker.feet, eye)?;
+        if let Some(n) = &palace.notice {
+            frame.ui.text_styled(Anchor::Top, n, 15.0, rgb(255, 190, 170));
+        }
 
         // HUD.
         let node = palace.node(palace.current);
@@ -296,8 +313,14 @@ impl App {
         if pending.is_some() {
             frame.ui.text_styled(Anchor::TopRight, "Your library changed: it updates when you are back in the entrance hall", 14.0, rgb(240, 220, 170));
         }
-        let hint = if walker.focused() { "Click or move to step back" } else { "WASD walk, Shift faster, right mouse look, click a picture to look closely" };
-        frame.ui.text_styled(Anchor::Bottom, hint, 15.0, rgb(225, 215, 200));
+        if !self.editor.on {
+            let hint = if walker.focused() {
+                "Click or move to step back"
+            } else {
+                "WASD walk, Shift faster, right mouse look, click a picture to look closely, Tab to shape this room"
+            };
+            frame.ui.text_styled(Anchor::Bottom, hint, 15.0, rgb(225, 215, 200));
+        }
 
         let s = &palace.stats;
         world.report("room", node.name.clone());
@@ -350,7 +373,7 @@ fn start_pose(palace: &Palace) -> Walker {
 }
 
 /// The visitor's own input.
-fn drive(world: &World, frame: &Frame, palace: &Palace, walker: &mut Walker) {
+fn drive(world: &World, frame: &Frame, palace: &Palace, walker: &mut Walker, editing: bool) {
     let input = &frame.input;
     let wish = input.move_dir_xz(walker.yaw);
     if walker.focused() {
@@ -367,7 +390,8 @@ fn drive(world: &World, frame: &Frame, palace: &Palace, walker: &mut Walker) {
     walker.turn(input.yaw_sign() * 70.0 * frame.dt, 0.0);
     let speed = if input.down(Key::Shift) { BRISK } else { WALK };
     walker.walk(wish, speed, frame.dt, &palace.walls());
-    if input.mouse_clicked(MouseButton::Left) {
+    // While shaping the room a click selects (editor.rs) instead.
+    if input.mouse_clicked(MouseButton::Left) && !editing {
         let (origin, dir) = world.cursor_ray(frame);
         if let Some(p) = palace.current_picture(palace.pick(origin, dir)) {
             walker.look_at(p.center, p.normal, p.h, p.w, FOV, frame.aspect);
@@ -376,17 +400,29 @@ fn drive(world: &World, frame: &Frame, palace: &Palace, walker: &mut Walker) {
 }
 
 /// A scripted visit for verify runs: stand in the hall, walk through the
-/// first door, go up to a picture and look at it closely.
+/// first door, go up to a picture and look at it closely, then shape the
+/// room: push the picture's wall out, give it new finishes, make a nook,
+/// raise the ceiling and undo that.
 #[derive(Default)]
 struct Demo {
     phase: u32,
     t: f32,
     /// The room the walk through the door started in.
     from: usize,
+    /// Edit steps done so far, and what they need to remember.
+    step: u32,
+    wall: Option<edit::Part>,
+    area0: f32,
+    corners0: usize,
+    height0: f32,
+}
+
+fn floor_area(s: &edit::Shape) -> f32 {
+    s.area()
 }
 
 impl Demo {
-    fn drive(&mut self, world: &mut World, frame: &Frame, palace: &Palace, walker: &mut Walker) -> EngineResult<()> {
+    fn drive(&mut self, world: &mut World, frame: &Frame, palace: &mut Palace, walker: &mut Walker, editor: &mut editor::Editor) -> EngineResult<()> {
         self.t += frame.dt;
         world.report("demo_phase", self.phase);
         let room = &palace.rooms[&palace.current];
@@ -413,7 +449,7 @@ impl Demo {
             }
             2 => {
                 let Some(p) = room.pictures.first() else {
-                    self.phase = 4;
+                    self.phase = 9;
                     return Ok(());
                 };
                 let goal = p.center + p.normal * 3.0;
@@ -427,13 +463,114 @@ impl Demo {
             }
             3 => {
                 walker.walk(Vec3::ZERO, 0.0, frame.dt, &[]);
-                if self.t > 1.5 {
+                // With PALACE_BLANK no picture loads at all, so there is no tier to check.
+                if self.t > 1.5 && !engine::env::flag("PALACE_BLANK", false) {
                     world.check("a picture seen up close shows at full resolution", palace.stats.full > 0);
                 }
+                if self.t > 3.0 {
+                    walker.leave_focus();
+                    self.phase = 4;
+                    self.t = 0.0;
+                    world.report("demo_edit_frame", (frame.time * 60.0).round() as i64);
+                }
             }
+            4 => self.edit(world, frame, palace, walker, editor)?,
             _ => walker.walk(Vec3::ZERO, 0.0, frame.dt, &palace.walls()),
         }
         Ok(())
+    }
+
+    /// The editing part of the demo, one step at a time.
+    fn edit(&mut self, world: &mut World, frame: &Frame, palace: &mut Palace, walker: &mut Walker, editor: &mut editor::Editor) -> EngineResult<()> {
+        walker.walk(Vec3::ZERO, 0.0, frame.dt, &palace.walls());
+        let Some(p) = palace.rooms[&palace.current].pictures.first() else { return Ok(()) };
+        let center = p.center;
+        // Face the picture's wall, a little up, from a few steps back.
+        if !walker.focused() {
+            let want = palace::yaw_of(center - walker.feet);
+            let diff = (want - walker.yaw + 540.0).rem_euclid(360.0) - 180.0;
+            walker.turn(diff.clamp(-60.0 * frame.dt, 60.0 * frame.dt), (8.0 - walker.pitch).clamp(-20.0 * frame.dt, 20.0 * frame.dt));
+        }
+        let (feet, eye, now) = (walker.feet, walker.eye(), frame.time);
+        let schedule = [2.0f32, 2.5, 2.9, 3.3, 4.0, 4.5, 5.5, 6.0, 6.4, 7.0, 7.3, 8.5, 9.5];
+        if self.step as usize >= schedule.len() || self.t < schedule[self.step as usize] {
+            return Ok(());
+        }
+        let step = self.step;
+        self.step += 1;
+        let shape = palace.shape_of(palace.current);
+        let origin = palace.rooms[&palace.current].origin;
+        match step {
+            0 => {
+                editor.set_on(world, true);
+                self.area0 = floor_area(&shape);
+                self.corners0 = shape.floor.len();
+                self.height0 = shape.height;
+                self.wall = edit::pick(&shape, eye - origin, (center - eye).normalize()).map(|h| h.0);
+                world.report("demo_edit_picked", format!("{:?}", self.wall));
+                editor.selected = self.wall.into_iter().collect();
+            }
+            1..=3 => {
+                let r = editor.nudge(world, palace, feet, eye, (center - eye).normalize(), true, edit::STEP, now)?;
+                refused(world, "wall", r);
+            }
+            4 => {
+                world.check("pushing a wall away grows the room", floor_area(&shape) > self.area0 + 1.0);
+                let r = editor.set_finish(world, palace, feet, build::Surface::Walls, "Oxblood plaster", now)?;
+                refused(world, "walls_finish", r);
+            }
+            5 => {
+                let r = editor.set_finish(world, palace, feet, build::Surface::Floor, "Oak boards", now)?;
+                refused(world, "floor_finish", r);
+            }
+            6 => {
+                // A nook beside the picture, wherever the wall has room.
+                let Some(edit::Part::Wall(e)) = editor.selected.first().copied().or(self.wall) else { return Ok(()) };
+                let len = shape.edge_len(e);
+                let mut made = Err("no stretch tried".to_string());
+                let mut from = 0.5;
+                while from + 2.4 < len && made.is_err() {
+                    editor.selected = vec![edit::Part::Stretch { edge: e, from, to: from + 2.4 }];
+                    made = editor.nudge(world, palace, feet, eye, (center - eye).normalize(), true, edit::STEP, now)?;
+                    from += 1.0;
+                }
+                refused(world, "nook", made);
+            }
+            7 | 8 => {
+                let r = editor.nudge(world, palace, feet, eye, (center - eye).normalize(), true, edit::STEP, now)?;
+                refused(world, "nook_deeper", r);
+            }
+            9 => {
+                world.check("a nook adds corners", shape.floor.len() >= self.corners0 + 4);
+                editor.selected = vec![edit::Part::Ceiling];
+                let r = editor.nudge(world, palace, feet, eye, Vec3::Y, true, edit::STEP, now)?;
+                refused(world, "ceiling", r);
+            }
+            10 => {
+                let r = editor.nudge(world, palace, feet, eye, Vec3::Y, true, edit::STEP, now)?;
+                refused(world, "ceiling", r);
+            }
+            11 => {
+                world.check("the ceiling went up", shape.height > self.height0 + 0.9);
+                editor.undo_step(world, palace, feet, now)?;
+            }
+            _ => {
+                world.check("undo puts the ceiling back", (shape.height - self.height0).abs() < 1e-3);
+                world.check("undo keeps the earlier changes", shape.look.walls == "Oxblood plaster" && shape.floor.len() >= self.corners0 + 4);
+                let room = &palace.rooms[&palace.current];
+                world.check("every picture still hangs after shaping", room.pictures.len() == palace.node(palace.current).items.len());
+                editor.selected = vec![edit::Part::Wall(0)];
+                self.phase = 5;
+            }
+        }
+        Ok(())
+    }
+}
+
+/// A demo edit the palace refused shows in the verify report.
+fn refused(world: &mut World, what: &str, r: Result<(), String>) {
+    if let Err(e) = r {
+        world.report(format!("demo_edit_refused_{what}"), e);
     }
 }
 

@@ -11,7 +11,8 @@
 //! and [`Palace::update_pictures`] (textures); nothing else spawns or
 //! despawns palace entities.
 
-use crate::build::{self, Style};
+use crate::build;
+use crate::edit::{self, Look};
 use crate::images::Tier;
 use crate::layout::{Node, Tree};
 use crate::library::{Kind, Library};
@@ -57,6 +58,7 @@ pub struct Room {
     pub cell: (i32, i32),
     pub origin: Vec3,
     pub plan: Plan,
+    pub look: Look,
     pub doors: Vec<Door>,
     pub pictures: Vec<Picture>,
     entities: Vec<EntityId>,
@@ -96,11 +98,17 @@ pub struct Palace {
     pub loader: Loader,
     pub rooms: HashMap<usize, Room>,
     pub current: usize,
-    style: Style,
     /// Decoded pictures waiting for a swap slot.
     ready: Vec<crate::loader::Done>,
     pub stats: Stats,
     props: std::rc::Rc<Props>,
+    /// Room shapes the visitor made, by room key, and the ones not yet
+    /// written to the library database.
+    shapes: HashMap<String, edit::Shape>,
+    unsaved: HashSet<String>,
+    db: PathBuf,
+    /// Something about the rooms the visitor should know (shown on the HUD).
+    pub notice: Option<String>,
 }
 
 #[derive(Default, Clone, Copy, serde::Serialize)]
@@ -115,14 +123,33 @@ pub struct Stats {
 impl Palace {
     pub fn new(lib: Library, cache: PathBuf, props: std::rc::Rc<Props>) -> Palace {
         let tree = crate::layout::build(&lib);
+        let db = cache.join("index.sqlite");
+        let mut notice = None;
+        let mut shapes = HashMap::new();
+        match crate::index::Index::open(&db).and_then(|ix| ix.rooms()) {
+            Ok(rows) => {
+                for (key, json) in rows {
+                    match edit::Shape::from_json(&json) {
+                        Ok(s) => {
+                            shapes.insert(key, s);
+                        }
+                        Err(e) => notice = Some(format!("The shape of room {key} could not be read ({e}): it shows as planned")),
+                    }
+                }
+            }
+            Err(e) => notice = Some(format!("Room shapes could not be read: {e}")),
+        }
         Palace {
+            shapes,
+            unsaved: HashSet::new(),
+            db,
+            notice,
             props,
             lib,
             tree,
             loader: Loader::new(cache),
             rooms: HashMap::new(),
             current: Tree::ROOT,
-            style: build::gallery(),
             ready: Vec::new(),
             stats: Stats::default(),
         }
@@ -147,7 +174,7 @@ impl Palace {
         let keep: HashSet<usize> = wanted.iter().copied().collect();
         let gone: Vec<usize> = self.rooms.keys().copied().filter(|k| !keep.contains(k)).collect();
         for g in gone {
-            self.take_down(world, g);
+            self.take_down(world, g, false);
         }
         if !self.rooms.contains_key(&center) {
             self.raise(world, center, (0, 0))?;
@@ -187,14 +214,125 @@ impl Palace {
         unreachable!("no free cell within 20 rings (at most 12 rooms exist at once)")
     }
 
+    /// A room's key in the database: the names from the entrance hall down,
+    /// so a shape stays with its room across rescans.
+    pub fn room_key(&self, node: usize) -> String {
+        let mut names = Vec::new();
+        let mut at = Some(node);
+        while let Some(n) = at {
+            names.push(self.tree.nodes[n].name.clone());
+            at = self.tree.nodes[n].parent;
+        }
+        names.reverse();
+        names.join("/")
+    }
+
+    fn aspects(&self, node: usize) -> Vec<f32> {
+        self.tree.nodes[node].items.iter().map(|&i| self.lib.media[i].aspect()).collect()
+    }
+
+    /// The shape a room has now: the visitor's, or the planned one.
+    pub fn shape_of(&self, node: usize) -> edit::Shape {
+        if let Some(s) = self.shapes.get(&self.room_key(node)) {
+            return s.clone();
+        }
+        match self.rooms.get(&node) {
+            Some(r) => edit::Shape::of(&r.plan, r.look.clone()),
+            None => edit::Shape::of(&self.planned(node), Look::default()),
+        }
+    }
+
+    fn planned(&self, node: usize) -> Plan {
+        let n = &self.tree.nodes[node];
+        plan::plan_room(&Needs { aspects: &self.aspects(node), child_doors: n.children.len(), has_back_door: n.parent.is_some() })
+    }
+
+    /// The plan and look a room is built with: the visitor's shape when it
+    /// still fits the room's pictures and doors, else the planned room (and
+    /// a notice saying so).
+    fn plan_for(&mut self, node: usize) -> (Plan, Look) {
+        let key = self.room_key(node);
+        if let Some(s) = self.shapes.get(&key).cloned() {
+            let doors = self.targets(node).len();
+            let fitted = if s.doors.len() != doors {
+                Err(format!("it had {} doors and now needs {doors}", s.doors.len()))
+            } else {
+                plan::fit(s.floor.clone(), s.height, s.doors.clone(), &self.aspects(node))
+            };
+            match fitted {
+                Ok(p) => return (p, s.look),
+                Err(e) => {
+                    self.notice = Some(format!("Room {}: your shape no longer fits ({e}), so it shows as planned", self.tree.nodes[node].name));
+                    return (self.planned(node), s.look);
+                }
+            }
+        }
+        (self.planned(node), Look::default())
+    }
+
+    /// Change the current room's shape or finishes. `Ok(Err(reason))` when
+    /// the shape cannot be used (pictures do not fit, the visitor stands
+    /// where a wall would go); nothing changes then.
+    pub fn reshape(&mut self, world: &mut World, shape: edit::Shape, feet: Vec3) -> EngineResult<Result<(), String>> {
+        let node = self.current;
+        if let Err(e) = shape.check() {
+            return Ok(Err(e));
+        }
+        let plan = match plan::fit(shape.floor.clone(), shape.height, shape.doors.clone(), &self.aspects(node)) {
+            Ok(p) => p,
+            Err(e) => return Ok(Err(e)),
+        };
+        let Some(room) = self.rooms.get(&node) else { return Ok(Err("no room here".into())) };
+        let local = room.local(feet);
+        if !plan.contains(local) || plan.wall_distance(local) < crate::walker::RADIUS + 0.05 {
+            return Ok(Err("you are standing where the wall would go: step back first".into()));
+        }
+        let cell = room.cell;
+        let key = self.room_key(node);
+        self.shapes.insert(key.clone(), shape.clone());
+        self.unsaved.insert(key);
+        let kept = self.take_down(world, node, true);
+        self.build(world, node, cell, plan, shape.look, kept)?;
+        self.link_all(world)?;
+        Ok(Ok(()))
+    }
+
+    /// Write changed room shapes to the library database.
+    pub fn save(&mut self) -> Result<(), String> {
+        if self.unsaved.is_empty() {
+            return Ok(());
+        }
+        let ix = crate::index::Index::open(&self.db)?;
+        ix.batch(|ix| {
+            for key in &self.unsaved {
+                if let Some(s) = self.shapes.get(key) {
+                    ix.put_room(key, &s.to_json())?;
+                }
+            }
+            Ok(())
+        })?;
+        self.unsaved.clear();
+        Ok(())
+    }
+
+    pub fn has_unsaved(&self) -> bool {
+        !self.unsaved.is_empty()
+    }
+
     /// Build one room on `cell`.
     fn raise(&mut self, world: &mut World, node: usize, cell: (i32, i32)) -> EngineResult<()> {
+        let (plan, look) = self.plan_for(node);
+        self.build(world, node, cell, plan, look, HashMap::new())
+    }
+
+    /// Build a room from its plan. Pictures in `kept` (by media) are moved
+    /// to their new place with whatever they already show.
+    fn build(&mut self, world: &mut World, node: usize, cell: (i32, i32), plan: Plan, look: Look, mut kept: HashMap<usize, Picture>) -> EngineResult<()> {
         let n = self.tree.nodes[node].clone();
-        let aspects: Vec<f32> = n.items.iter().map(|&i| self.lib.media[i].aspect()).collect();
-        let plan = plan::plan_room(&Needs { aspects: &aspects, child_doors: n.children.len(), has_back_door: n.parent.is_some() });
         let origin = Vec3::new(cell.0 as f32 * CELL, 0.0, cell.1 as f32 * CELL);
-        let mut meshes = build::room_meshes(&plan, &self.style)?;
-        build::dress(&mut meshes)?;
+        let style = build::style(&look).map_err(EngineError::InvalidValue)?;
+        let mut meshes = build::room_meshes(&plan, &style)?;
+        build::dress(&mut meshes, &look)?;
         let at = Place::new(origin.x, origin.y, origin.z);
         let mut entities = Vec::new();
         for m in [meshes.walls, meshes.floor, meshes.ceiling, meshes.stone, meshes.frames, meshes.mats] {
@@ -222,7 +360,19 @@ impl Palace {
         let mut pictures = Vec::new();
         for hg in &plan.hung {
             let media = n.items[hg.slot];
-            pictures.push(self.hang_placeholder(world, origin, hg, media)?);
+            match kept.remove(&media) {
+                Some(mut p) => {
+                    p.center = origin + hg.center;
+                    p.normal = hg.normal;
+                    world.set_place(p.entity, pose(p.center, p.normal))?;
+                    pictures.push(p);
+                }
+                None => pictures.push(self.hang_placeholder(world, origin, hg, media)?),
+            }
+        }
+        for p in kept.into_values() {
+            self.loader.cancel(p.media);
+            world.despawn(p.entity);
         }
         let mut lamps = light(world, &plan, origin, pictures.is_empty())?;
         // A brass picture light over every picture, each with its own warm cone.
@@ -246,7 +396,7 @@ impl Palace {
         }
         // Benches only where there is something to sit and look at.
         let obstacles = if pictures.is_empty() { Vec::new() } else { self.place_benches(world, &plan, origin, &mut entities)? };
-        let mut room = Room { node, cell, origin, plan, doors, pictures, entities, lamps, obstacles };
+        let mut room = Room { node, cell, origin, plan, look, doors, pictures, entities, lamps, obstacles };
         for d in &mut room.doors {
             d.veil = Some(veil(world, d)?);
         }
@@ -271,6 +421,10 @@ impl Palace {
             let t = (k as f32 + 0.5) / count as f32 - 0.5;
             let off = t * (long - 6.0).max(0.0);
             let local = if along_x { Vec2::new(c.x + off, c.y) } else { Vec2::new(c.x, c.y + off) };
+            // A shaped room may not be a rectangle: only where it stands clear.
+            if !plan.contains(local) || plan.wall_distance(local) < 2.0 {
+                continue;
+            }
             let at = origin + Vec3::new(local.x, 0.0, local.y);
             // The bench's length runs along the room.
             let yaw = if along_x { 0.0 } else { 90.0 };
@@ -301,8 +455,11 @@ impl Palace {
         Ok(Picture { media, center, normal: hg.normal, w: hg.w, h: hg.h, entity, shown: None, asked: None, failed: None })
     }
 
-    fn take_down(&mut self, world: &mut World, node: usize) {
-        let Some(room) = self.rooms.remove(&node) else { return };
+    /// Take a room down. With `keep_pictures` its pictures stay in the world
+    /// (returned by media) to be moved into the rebuilt room.
+    fn take_down(&mut self, world: &mut World, node: usize, keep_pictures: bool) -> HashMap<usize, Picture> {
+        let mut kept = HashMap::new();
+        let Some(mut room) = self.rooms.remove(&node) else { return kept };
         for d in &room.doors {
             if let Some(p) = d.portal {
                 // The other side's opening is cleared below in `link_all`.
@@ -310,6 +467,11 @@ impl Palace {
             }
             for e in [d.opening, d.veil].into_iter().flatten() {
                 world.despawn(e);
+            }
+        }
+        if keep_pictures {
+            for p in room.pictures.drain(..) {
+                kept.insert(p.media, p);
             }
         }
         for p in &room.pictures {
@@ -334,6 +496,7 @@ impl Palace {
             }
         }
         self.ready.retain(|done| !room.pictures.iter().any(|p| p.media == done.key));
+        kept
     }
 
     /// Open every door whose far room exists; veil the others.
@@ -378,7 +541,7 @@ impl Palace {
     pub fn clear(&mut self, world: &mut World) {
         let all: Vec<usize> = self.rooms.keys().copied().collect();
         for n in all {
-            self.take_down(world, n);
+            self.take_down(world, n, false);
         }
     }
 
