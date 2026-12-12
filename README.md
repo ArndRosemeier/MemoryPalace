@@ -9,6 +9,9 @@ panels with their name; playback comes in milestone 4.
 
 ## Run it
 
+On Windows, double-click `start.bat`: it fetches the newest version, builds and
+starts (pass a folder to it, or pick one in the dialog). Otherwise:
+
 ```bash
 cargo run --release -- <media folder>      # or set PALACE_MEDIA, or pick in the dialog
 ```

@@ -1,3 +1,4 @@
+# Fetch the private Engine dependency with the git on this machine, so its
+# sign-in (Git Credential Manager) is used.
 [net]
-# The Engine is a private repository: let git (and its credentials) fetch it.
 git-fetch-with-cli = true
