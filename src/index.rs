@@ -1,0 +1,221 @@
+//! The library index: what the scan learned about each file, kept in a
+//! small SQLite database per library so a known folder opens at once.
+//!
+//! A row is trusted only while the file's size and modification time still
+//! match; anything else is read again. Files that could not be read are
+//! remembered with their reason, so they are not re-read every start but
+//! still show up as unreadable.
+//!
+//! Mutate only through [`Index::put`] / [`Index::put_unreadable`] /
+//! [`Index::forget_missing`]: they keep one row per relative path.
+
+use crate::library::{Kind, Media};
+use rusqlite::{params, Connection};
+use std::path::{Path, PathBuf};
+
+pub struct Index {
+    db: Connection,
+}
+
+/// What a row says about one file.
+pub enum Known {
+    Media(Media),
+    Unreadable(String),
+}
+
+const SCHEMA_VERSION: i64 = 2;
+
+impl Index {
+    pub fn open(path: &Path) -> Result<Index, String> {
+        if let Some(dir) = path.parent() {
+            std::fs::create_dir_all(dir).map_err(|e| format!("cannot create {}: {e}", dir.display()))?;
+        }
+        let db = Connection::open(path).map_err(|e| format!("cannot open index {}: {e}", path.display()))?;
+        Self::with(db)
+    }
+
+    #[cfg(test)]
+    pub fn in_memory() -> Result<Index, String> {
+        Self::with(Connection::open_in_memory().map_err(|e| e.to_string())?)
+    }
+
+    fn with(db: Connection) -> Result<Index, String> {
+        let version: i64 = db.pragma_query_value(None, "user_version", |r| r.get(0)).map_err(|e| e.to_string())?;
+        if version != SCHEMA_VERSION {
+            db.execute_batch(
+                "DROP TABLE IF EXISTS files;
+                 CREATE TABLE files (
+                    rel TEXT PRIMARY KEY,
+                    size INTEGER NOT NULL,
+                    mtime INTEGER NOT NULL,
+                    kind TEXT NOT NULL,
+                    width INTEGER NOT NULL,
+                    height INTEGER NOT NULL,
+                    time INTEGER NOT NULL,
+                    live TEXT,
+                    error TEXT
+                 );",
+            )
+            .map_err(|e| e.to_string())?;
+            db.pragma_update(None, "user_version", SCHEMA_VERSION).map_err(|e| e.to_string())?;
+        }
+        db.pragma_update(None, "journal_mode", "WAL").map_err(|e| e.to_string())?;
+        Ok(Index { db })
+    }
+
+    /// The row for `rel` if it still describes a file of this size and time.
+    pub fn get(&self, rel: &Path, size: u64, mtime: i64) -> Result<Option<Known>, String> {
+        let mut st = self
+            .db
+            .prepare_cached("SELECT kind, width, height, time, live, error FROM files WHERE rel = ?1 AND size = ?2 AND mtime = ?3")
+            .map_err(|e| e.to_string())?;
+        let mut rows = st.query(params![key(rel), size as i64, mtime]).map_err(|e| e.to_string())?;
+        let Some(row) = rows.next().map_err(|e| e.to_string())? else { return Ok(None) };
+        read_row(row, rel, size).map(Some)
+    }
+
+    /// Every row, in path order: the palace opens from this without
+    /// touching the folder.
+    pub fn all(&self) -> Result<Vec<(PathBuf, Known)>, String> {
+        let mut st = self.db.prepare("SELECT kind, width, height, time, live, error, rel, size FROM files ORDER BY rel").map_err(|e| e.to_string())?;
+        let mut rows = st.query([]).map_err(|e| e.to_string())?;
+        let mut out = Vec::new();
+        while let Some(row) = rows.next().map_err(|e| e.to_string())? {
+            let rel: String = row.get(6).map_err(|e| e.to_string())?;
+            let size: i64 = row.get(7).map_err(|e| e.to_string())?;
+            let rel = PathBuf::from(rel);
+            let known = read_row(row, &rel, size as u64)?;
+            out.push((rel, known));
+        }
+        Ok(out)
+    }
+
+    pub fn is_empty(&self) -> Result<bool, String> {
+        self.db.query_row("SELECT COUNT(*) FROM files", [], |r| r.get::<_, i64>(0)).map(|n| n == 0).map_err(|e| e.to_string())
+    }
+
+    pub fn put(&self, m: &Media, mtime: i64) -> Result<(), String> {
+        let kind = match m.kind {
+            Kind::Photo => "photo",
+            Kind::Heic => "heic",
+            Kind::Video => "video",
+        };
+        self.db
+            .prepare_cached("INSERT OR REPLACE INTO files VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, NULL)")
+            .and_then(|mut st| {
+                let live = m.live.as_deref().map(key);
+                st.execute(params![key(&m.rel), m.bytes as i64, mtime, kind, m.width as i64, m.height as i64, m.time, live])
+            })
+            .map(|_| ())
+            .map_err(|e| e.to_string())
+    }
+
+    pub fn put_unreadable(&self, rel: &Path, size: u64, mtime: i64, error: &str) -> Result<(), String> {
+        self.db
+            .prepare_cached("INSERT OR REPLACE INTO files VALUES (?1, ?2, ?3, 'photo', 0, 0, 0, NULL, ?4)")
+            .and_then(|mut st| st.execute(params![key(rel), size as i64, mtime, error]))
+            .map(|_| ())
+            .map_err(|e| e.to_string())
+    }
+
+    /// Drop rows of files that are gone.
+    pub fn forget_missing(&self, present: &std::collections::HashSet<String>) -> Result<usize, String> {
+        let all: Vec<String> = {
+            let mut st = self.db.prepare("SELECT rel FROM files").map_err(|e| e.to_string())?;
+            let rows = st.query_map([], |r| r.get(0)).map_err(|e| e.to_string())?;
+            rows.collect::<Result<_, _>>().map_err(|e| e.to_string())?
+        };
+        let gone: Vec<&String> = all.iter().filter(|r| !present.contains(*r)).collect();
+        for r in &gone {
+            self.db.execute("DELETE FROM files WHERE rel = ?1", params![r]).map_err(|e| e.to_string())?;
+        }
+        Ok(gone.len())
+    }
+
+    /// Run `f` in one transaction (thousands of puts in one commit).
+    pub fn batch<T>(&self, f: impl FnOnce(&Index) -> Result<T, String>) -> Result<T, String> {
+        self.db.execute_batch("BEGIN").map_err(|e| e.to_string())?;
+        match f(self) {
+            Ok(v) => {
+                self.db.execute_batch("COMMIT").map_err(|e| e.to_string())?;
+                Ok(v)
+            }
+            Err(e) => {
+                let _ = self.db.execute_batch("ROLLBACK");
+                Err(e)
+            }
+        }
+    }
+}
+
+fn read_row(row: &rusqlite::Row, rel: &Path, size: u64) -> Result<Known, String> {
+    let error: Option<String> = row.get(5).map_err(|e| e.to_string())?;
+    if let Some(e) = error {
+        return Ok(Known::Unreadable(e));
+    }
+    let kind: String = row.get(0).map_err(|e| e.to_string())?;
+    let kind = match kind.as_str() {
+        "photo" => Kind::Photo,
+        "heic" => Kind::Heic,
+        "video" => Kind::Video,
+        other => return Err(format!("index has an unknown kind {other:?} for {}", rel.display())),
+    };
+    let live: Option<String> = row.get(4).map_err(|e| e.to_string())?;
+    Ok(Known::Media(Media {
+        rel: rel.to_path_buf(),
+        kind,
+        width: row.get::<_, i64>(1).map_err(|e| e.to_string())? as u32,
+        height: row.get::<_, i64>(2).map_err(|e| e.to_string())? as u32,
+        time: row.get(3).map_err(|e| e.to_string())?,
+        bytes: size,
+        live: live.map(PathBuf::from),
+    }))
+}
+
+/// Paths are stored with forward slashes so an index reads the same on
+/// every system.
+pub fn key(rel: &Path) -> String {
+    rel.to_string_lossy().replace('\\', "/")
+}
+
+/// The app's cache folder for one library: index and thumbnails.
+pub fn cache_dir(root: &Path) -> PathBuf {
+    let base = std::env::var_os("PALACE_CACHE")
+        .map(PathBuf::from)
+        .or_else(|| std::env::var_os("LOCALAPPDATA").map(|p| PathBuf::from(p).join("MemoryPalace")))
+        .or_else(|| std::env::var_os("XDG_CACHE_HOME").map(|p| PathBuf::from(p).join("memory-palace")))
+        .or_else(|| std::env::var_os("HOME").map(|p| PathBuf::from(p).join(".cache").join("memory-palace")))
+        .unwrap_or_else(|| PathBuf::from("cache"));
+    let canon = root.canonicalize().unwrap_or_else(|_| root.to_path_buf());
+    base.join(format!("{:016x}", fnv(key(&canon).as_bytes())))
+}
+
+/// FNV-1a, for stable cache names (not for security).
+pub fn fnv(bytes: &[u8]) -> u64 {
+    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+    for b in bytes {
+        h ^= u64::from(*b);
+        h = h.wrapping_mul(0x0100_0000_01b3);
+    }
+    h
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rows_are_trusted_only_while_the_file_is_unchanged() {
+        let ix = Index::in_memory().unwrap();
+        let m = Media { rel: PathBuf::from("2024-05/IMG_1.HEIC"), kind: Kind::Heic, width: 4032, height: 3024, time: 1_700_000_000, bytes: 1234, live: None };
+        ix.put(&m, 99).unwrap();
+        assert!(matches!(ix.get(&m.rel, 1234, 99).unwrap(), Some(Known::Media(k)) if k.width == 4032 && k.kind == Kind::Heic));
+        assert!(ix.get(&m.rel, 1234, 100).unwrap().is_none());
+        assert!(ix.get(&m.rel, 1235, 99).unwrap().is_none());
+        ix.put_unreadable(Path::new("bad.jpg"), 5, 6, "truncated").unwrap();
+        assert!(matches!(ix.get(Path::new("bad.jpg"), 5, 6).unwrap(), Some(Known::Unreadable(e)) if e == "truncated"));
+        assert_eq!(ix.all().unwrap().len(), 2);
+        let present: std::collections::HashSet<String> = [key(&m.rel)].into_iter().collect();
+        assert_eq!(ix.forget_missing(&present).unwrap(), 1);
+    }
+}

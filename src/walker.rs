@@ -1,0 +1,153 @@
+//! The visitor: walks on the floor, slides along walls, looks around, and
+//! can glide up to a picture to look at it closely.
+
+use engine::glam::{Vec2, Vec3};
+
+pub const EYE: f32 = 1.65;
+pub const RADIUS: f32 = 0.35;
+
+pub struct Walker {
+    /// Feet on the floor.
+    pub feet: Vec3,
+    pub yaw: f32,
+    pub pitch: f32,
+    /// Smoothed velocity, m/s (walking eases in and out).
+    vel: Vec3,
+    /// While looking at a picture: where the eye glides to, and the pose to
+    /// return to.
+    focus: Option<Focus>,
+}
+
+#[derive(Clone, Copy)]
+struct Focus {
+    eye: Vec3,
+    yaw: f32,
+    pitch: f32,
+    /// 0 at the start of the glide, 1 when there.
+    t: f32,
+    from_eye: Vec3,
+    from_yaw: f32,
+    from_pitch: f32,
+}
+
+impl Walker {
+    pub fn new(feet: Vec3, yaw: f32) -> Walker {
+        Walker { feet, yaw, pitch: 0.0, vel: Vec3::ZERO, focus: None }
+    }
+
+    pub fn eye(&self) -> Vec3 {
+        match self.focus {
+            Some(f) => f.from_eye.lerp(f.eye, ease(f.t)),
+            None => self.feet + Vec3::Y * EYE,
+        }
+    }
+
+    pub fn view(&self) -> (f32, f32) {
+        match self.focus {
+            Some(f) => {
+                let k = ease(f.t);
+                (lerp_angle(f.from_yaw, f.yaw, k), f.from_pitch + (f.pitch - f.from_pitch) * k)
+            }
+            None => (self.yaw, self.pitch),
+        }
+    }
+
+    pub fn focused(&self) -> bool {
+        self.focus.is_some()
+    }
+
+    /// Glide to stand before a picture (centre, facing normal, height) so it
+    /// fills most of the view.
+    pub fn look_at(&mut self, center: Vec3, normal: Vec3, h: f32, w: f32, fov_y_deg: f32, aspect: f32) {
+        let half = (fov_y_deg.to_radians() * 0.5).tan();
+        let need_h = h * 0.5 / (half * 0.86);
+        let need_w = w * 0.5 / (half * aspect * 0.86);
+        let dist = need_h.max(need_w).max(0.45);
+        let eye = center + normal * dist;
+        let yaw = (-normal.x).atan2(-normal.z).to_degrees();
+        let (from_yaw, from_pitch) = self.view();
+        self.focus = Some(Focus { eye, yaw, pitch: 0.0, t: 0.0, from_eye: self.eye(), from_yaw, from_pitch });
+    }
+
+    pub fn leave_focus(&mut self) {
+        if let Some(f) = self.focus.take() {
+            // Back where the glide started, facing the picture.
+            self.yaw = f.yaw;
+            self.pitch = 0.0;
+            self.feet = Vec3::new(f.from_eye.x, self.feet.y, f.from_eye.z);
+        }
+    }
+
+    /// Move by input: `wish` is the wanted walking direction on the floor
+    /// (length 0..1), `speed` m/s. Walls are (x, z) segments.
+    pub fn walk(&mut self, wish: Vec3, speed: f32, dt: f32, walls: &[(Vec2, Vec2)]) {
+        if let Some(f) = &mut self.focus {
+            f.t = (f.t + dt / 1.1).min(1.0);
+            return;
+        }
+        let target = Vec3::new(wish.x, 0.0, wish.z) * speed;
+        // Ease towards the wanted velocity (about a third of a second).
+        let k = 1.0 - (-dt * 7.0).exp();
+        self.vel += (target - self.vel) * k;
+        let mut p = self.feet + self.vel * dt;
+        for _ in 0..3 {
+            for &(a, b) in walls {
+                let q = Vec2::new(p.x, p.z);
+                let ab = b - a;
+                let t = ((q - a).dot(ab) / ab.length_squared().max(1e-6)).clamp(0.0, 1.0);
+                let near = a + ab * t;
+                let off = q - near;
+                let d = off.length();
+                if d < RADIUS && d > 1e-6 {
+                    let push = off / d * (RADIUS - d);
+                    p.x += push.x;
+                    p.z += push.y;
+                }
+            }
+        }
+        self.feet = p;
+    }
+
+    /// After a portal moved the eye: carry on walking the same way.
+    pub fn teleported(&mut self, eye: Vec3, yaw: f32) {
+        let turn = (yaw - self.yaw).to_radians();
+        let (s, c) = turn.sin_cos();
+        self.vel = Vec3::new(self.vel.x * c + self.vel.z * s, 0.0, -self.vel.x * s + self.vel.z * c);
+        self.yaw = yaw;
+        self.feet = eye - Vec3::Y * EYE;
+    }
+
+    /// Turn by mouse or keys (degrees).
+    pub fn turn(&mut self, dyaw: f32, dpitch: f32) {
+        if self.focus.is_some() {
+            return;
+        }
+        self.yaw = (self.yaw + dyaw).rem_euclid(360.0);
+        self.pitch = (self.pitch + dpitch).clamp(-70.0, 70.0);
+    }
+}
+
+fn ease(t: f32) -> f32 {
+    t * t * (3.0 - 2.0 * t)
+}
+
+fn lerp_angle(a: f32, b: f32, t: f32) -> f32 {
+    let d = (b - a + 540.0).rem_euclid(360.0) - 180.0;
+    a + d * t
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn walls_stop_the_walker() {
+        let wall = [(Vec2::new(-5.0, 1.0), Vec2::new(5.0, 1.0))];
+        let mut w = Walker::new(Vec3::ZERO, 0.0);
+        for _ in 0..300 {
+            w.walk(Vec3::Z, 2.0, 1.0 / 60.0, &wall);
+        }
+        assert!(w.feet.z <= 1.0 - RADIUS + 1e-3, "walked through the wall to {}", w.feet.z);
+        assert!(w.feet.z > 0.5);
+    }
+}

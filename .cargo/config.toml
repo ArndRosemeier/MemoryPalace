@@ -1,0 +1,3 @@
+[net]
+# The Engine is a private repository: let git (and its credentials) fetch it.
+git-fetch-with-cli = true
