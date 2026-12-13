@@ -27,10 +27,6 @@ jobs:
       - name: Build an Engine example (starter)
         working-directory: Engine
         run: cargo build --release -p starter 2>&1 | tail -20
-      - name: Run the Engine starter on Metal
-        working-directory: Engine
-        continue-on-error: true
-        run: python3 tools/verify.py starter --frames 120 || (cat target/verify/starter/report.json; exit 1)
       - name: Test media
         run: |
           python3 -m pip install --quiet --break-system-packages pillow
@@ -49,10 +45,18 @@ jobs:
                       dr.ellipse([x, y, x + 300, y + 300], fill=tuple(random.randrange(256) for _ in range(3)))
                   im.save(f"media/{d}/img{i:02}.jpg", quality=85)
           PY
-      - name: Run the palace on Metal
+      - name: Run the palace on Metal, GPU paths switched off one at a time
         continue-on-error: true
         env: { PALACE_BLANK: "1", ENGINE_DIR: "${{ github.workspace }}/Engine", FRAMES: "240" }
-        run: bash memorypalace/tools/shoot_views.sh "$PWD/media" "$PWD/cache" "$PWD/shots" hall gallery closeup; for f in shots/*.log; do echo "== $f"; tail -25 "$f"; done
+        run: |
+          mkdir -p shots
+          for v in default ENGINE_TEXTURE_ARRAYS=0 ENGINE_PARTIAL_TABLE=0 ENGINE_GPU_SCENE=0 ENGINE_MULTI_DRAW=0; do
+            rm -rf cache
+            if [ $v = default ]; then e=; else e=$v; fi
+            env $e bash memorypalace/tools/shoot_views.sh "$PWD/media" "$PWD/cache" "$PWD/tmpshots" gallery
+            tail -4 tmpshots/gallery.log
+            cp tmpshots/gallery.png "shots/gallery-${v%%=*}.png"
+          done
       - name: Reports
         if: always()
         run: |
