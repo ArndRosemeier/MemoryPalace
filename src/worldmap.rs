@@ -13,6 +13,10 @@ use engine::glam::DVec2;
 use engine::prelude::{EngineError, EngineResult};
 use tiny_skia::{FillRule, LineCap, LineJoin, Paint, PathBuilder, Pixmap, Rect, Stroke, Transform};
 
+/// Town names: a plain, sturdy sans that reads from across the hall
+/// (Arnd: the engraved capitals were too small and hard to see).
+static LABEL_FONT: &[u8] = include_bytes!("../assets/fonts/AlegreyaSans-Medium.ttf");
+
 static WORLD_BIN: &[u8] = include_bytes!("../assets/map/world.bin");
 
 /// One outline or line, in map units (the Mercator unit square), with its box.
@@ -355,8 +359,8 @@ fn ranks_shown(metres: f64) -> Option<u8> {
 }
 
 /// Dot radius and the gap kept round a name (metres on the surface).
-const DOT_M: f32 = 0.011;
-const LABEL_PAD_M: f32 = 0.025;
+const DOT_M: f32 = 0.026;
+const LABEL_PAD_M: f32 = 0.03;
 
 /// The towns to name in the window from `origin` (map units) `span` wide
 /// and high, where one map unit is `metres` on the surface: the more
@@ -366,7 +370,7 @@ pub fn town_labels(places: &Places, origin: DVec2, span: DVec2, metres: f64) -> 
     let Some(max_rank) = ranks_shown(metres) else {
         return Vec::new();
     };
-    let font = FontRef::try_from_slice(crate::engrave::PLATE_FONT).expect("plate font");
+    let font = FontRef::try_from_slice(LABEL_FONT).expect("label font");
     let unit_w = |name: &str| -> f32 {
         let f = font.as_scaled(PxScale::from(1.0));
         name.chars().map(|c| f.h_advance(f.glyph_id(c))).sum()
@@ -387,11 +391,15 @@ pub fn town_labels(places: &Places, origin: DVec2, span: DVec2, metres: f64) -> 
     let mut out = Vec::new();
     for (rank, i, m) in cand {
         let town = &places.list[i];
-        let size = if rank <= 2 { 0.08 } else { 0.064 };
+        let size = if rank <= 2 { 0.16 } else { 0.125 };
         let d = (m - origin) * metres;
         let (x, y) = (d.x as f32, d.y as f32);
-        let rect =
-            (x - DOT_M - LABEL_PAD_M, y - size * 0.6 - LABEL_PAD_M, x + DOT_M * 2.5 + unit_w(&town.name) * size + LABEL_PAD_M, y + size * 0.6 + LABEL_PAD_M);
+        let rect = (
+            x - DOT_M - LABEL_PAD_M,
+            y - size * 0.6 - LABEL_PAD_M,
+            x + DOT_M * 2.5 + unit_w(&town.name) * size + size * 0.3 + LABEL_PAD_M,
+            y + size * 0.6 + LABEL_PAD_M,
+        );
         if placed.iter().any(|r| rect.0 < r.2 && r.0 < rect.2 && rect.1 < r.3 && r.1 < rect.3) {
             continue;
         }
@@ -407,9 +415,9 @@ fn draw_towns(pic: &mut Picture, labels: &[TownLabel], to_px: impl Fn(DVec2) -> 
     if labels.is_empty() {
         return;
     }
-    let font = FontRef::try_from_slice(crate::engrave::PLATE_FONT).expect("plate font");
+    let font = FontRef::try_from_slice(LABEL_FONT).expect("label font");
     let (w, h) = (pic.w as i32, pic.h as i32);
-    let ink = [44.0f32, 28.0, 16.0];
+    let ink = [24.0f32, 16.0, 10.0];
     let halo = [236.0f32, 222.0, 188.0];
     let blend = |rgba: &mut [u8], x: i32, y: i32, c: [f32; 3], a: f32| {
         if x < 0 || y < 0 || x >= w || y >= h || a <= 0.0 {
@@ -427,7 +435,7 @@ fn draw_towns(pic: &mut Picture, labels: &[TownLabel], to_px: impl Fn(DVec2) -> 
         let f = font.as_scaled(PxScale::from(size));
         let width: f32 = l.name.chars().map(|c| f.h_advance(f.glyph_id(c))).sum();
         // Off the picture: tiles draw only the names that touch them.
-        if x + r * 2.5 + width < -2.0 || x - r - 2.0 > w as f32 || y + size < -2.0 || y - size > h as f32 {
+        if x + r * 2.5 + width + size < 0.0 || x - r - 2.0 > w as f32 || y + size < 0.0 || y - size > h as f32 {
             continue;
         }
         // The dot: ink with a cream ring.
@@ -441,7 +449,7 @@ fn draw_towns(pic: &mut Picture, labels: &[TownLabel], to_px: impl Fn(DVec2) -> 
                 blend(&mut pic.rgba, px, py, ink, (r - d).clamp(0.0, 1.0));
             }
         }
-        // The name: its coverage once, then a halo (spread out) and the ink.
+        // The name: its coverage, then a plaque and the ink.
         let x0 = x + r * 2.5;
         let baseline = y + (f.ascent() + f.descent()) * 0.5;
         let (bw, bh) = (width.ceil() as i32 + 10, (size * 1.6).ceil() as i32 + 10);
@@ -463,19 +471,21 @@ fn draw_towns(pic: &mut Picture, labels: &[TownLabel], to_px: impl Fn(DVec2) -> 
                 });
             }
         }
-        let spread = (size * 0.1).clamp(1.0, 4.0) as i32;
-        for py in 0..bh {
-            for px in 0..bw {
-                let mut m = 0.0f32;
-                for dy in -spread..=spread {
-                    for dx in -spread..=spread {
-                        let (qx, qy) = (px + dx, py + dy);
-                        if qx >= 0 && qy >= 0 && qx < bw && qy < bh {
-                            m = m.max(cov[(qy * bw + qx) as usize]);
-                        }
-                    }
-                }
-                blend(&mut pic.rgba, bx + px, by + py, halo, m * 0.75);
+        // A cream plaque with a brown edge under the name, so it reads
+        // on lapis, on cream and across rivers alike.
+        let (pad, rad) = (size * 0.15, size * 0.25);
+        let (l0, t0) = (x0 - pad, baseline - f.ascent() - pad * 0.5);
+        let (l1, t1) = (x0 + width + pad, baseline - f.descent() + pad * 0.5);
+        let (pl, pt, pr, pb) = (l0.floor() as i32 - 1, t0.floor() as i32 - 1, l1.ceil() as i32 + 1, t1.ceil() as i32 + 1);
+        for py in pt..=pb {
+            for px in pl..=pr {
+                let (qx, qy) = (px as f32 + 0.5, py as f32 + 0.5);
+                // Distance outside the rounded box (negative inside).
+                let dx = (l0 + rad - qx).max(qx - (l1 - rad)).max(0.0);
+                let dy = (t0 + rad - qy).max(qy - (t1 - rad)).max(0.0);
+                let d = (dx * dx + dy * dy).sqrt() - rad;
+                blend(&mut pic.rgba, px, py, [96.0, 66.0, 34.0], (0.5 - d).clamp(0.0, 1.0) * 0.9);
+                blend(&mut pic.rgba, px, py, halo, (-0.9 - d).clamp(0.0, 1.0) * 0.92);
             }
         }
         for py in 0..bh {

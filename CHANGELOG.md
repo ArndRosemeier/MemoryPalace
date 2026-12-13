@@ -2,6 +2,10 @@
 
 Newest first. Every push to main adds one entry: `python tools/bump_version.py "what it brings"`.
 
+## 0.105 (2026-12-13)
+
+- Town names on the maps are twice as big, in a plain dark lettering on cream plaques, easy to read from across the hall
+
 ## 0.104 (2026-12-13)
 
 - start.bat always updates to the newest version, even when a test build left a changed file in the folder
