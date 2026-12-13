@@ -73,3 +73,20 @@ See the landing sections below.
   count, shape mix and doors). It now grows the room until everything fits;
   `plan::every_count::every_room_size_gets_a_plan` failed before the fix, passes after.
 - `cargo test --release`: 24 passed; clippy `-D warnings` and fmt clean.
+
+## Landing 5 (polish pass), 2026-12-13
+
+- Fixed views for before/after pictures: `tools/shoot_views.sh` (`PALACE_VIEW=hall|gallery|closeup|edit`,
+  150 frames each) on the 83-file sample library. Baseline before the pass, then six rounds;
+  pairs in `/mnt/project-files/palace/shots/polish/`.
+- Seen and fixed on the way: haze at 55 m visibility fogged the room (now 240 m); deep wall colours
+  read black (lifted, more fill light); the hall read orange (neutral limestone, paler sconces);
+  the dado hid the lower pictures (rail at 0.81 m, rows at 1.5 and 3.15 m); the dado wood read black
+  (lighter oak); door names floated 2.2 m above their plates (now on the plate); the title card
+  covered close-ups and edit mode (hidden there).
+- New tests: `hud::tests` (card envelope, one card per room), `editor::tests` (size readout),
+  default looks per room in `build.rs`.
+- `cargo test --release`: 27 passed; clippy `-D warnings` and fmt clean.
+- Demo verify (`PALACE_BLANK=1 PALACE_DEMO=1`, fresh cache, `--frames 1950`): PASSED, 8 checks
+  (walk, then the scripted edits: wall out, ceiling up, nook, undo), 0 doorways over budget.
+- Not run: Arnd's real library on his GPU (frame rate with the sconce lamps).

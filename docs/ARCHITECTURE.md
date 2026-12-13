@@ -18,6 +18,9 @@
 | Choose the tier a picture shows | `Palace::update_pictures` | swapping textures elsewhere |
 | Furnish a room (picture lights, benches) | `Palace::raise` with `Props` (GLBs from AssetGenerator in `assets/props/`, instanced) | spawning props per picture one by one |
 | Move the visitor | `Walker` (+ `world.travel` for portals) | setting the camera by hand |
+| A room's default finishes (before the visitor picks any) | `edit::Look::for_room(key, hall)` | colours chosen in the builder |
+| Lettering on screen (fonts, room title card, fading key hints) | `hud.rs` (`install_fonts`, `TitleCard`, `Hints`) | other fonts or ad-hoc title drawing |
+| Shoot fixed views for before/after pictures | `PALACE_VIEW=hall\|gallery\|closeup\|edit` via `tools/shoot_views.sh` | hand-placed cameras in tests |
 
 ## Modules
 
@@ -26,10 +29,11 @@
 - `index.rs`: SQLite index (rusqlite, WAL), cache folder location.
 - `layout.rs`: grouping into a tree of halls and galleries.
 - `plan.rs`: room polygons (CCW in x/z), doors, hanging, triangulation.
-- `build.rs`: room meshes (walls, skirting, cornice, stone door surrounds, frames, mats), finishes and texture layers.
+- `build.rs`: room meshes (walls, dado panelling, skirting, stepped cornice, coffered ceiling, carved door surrounds, deep gilt frames, mats, wall sconces), finishes and texture layers.
+- `hud.rs`: fonts (Alegreya Sans, Cinzel, IM Fell English; OFL, in `assets/fonts/`), the title card on entering a room, key hints that fade.
 - `edit.rs`: room shapes the visitor makes: wall, corner, ceiling and nook operations, checks, picking. Pure, tested.
 - `editor.rs`: edit mode input: hover outline, selection, wheel notches, undo, finish swatches, debounced saves.
-- `palace.rs`: rooms on a hidden 160 m grid in one space, portals between door pairs, lamps, picture tiers.
+- `palace.rs`: rooms on a hidden 160 m grid in one space, portals between door pairs, lamps and sconces, a light haze per room, rugs, brass door plates, picture tiers.
 - `loader.rs`: low-priority decode threads, nearest-first queue.
 - `images.rs`: HEIC (heif-oxide) and JPEG/PNG/WebP (image) decoding, EXIF orientation, thumbnail cache.
 - `walker.rs`: walking with eased velocity, wall sliding, focus glide to a picture.

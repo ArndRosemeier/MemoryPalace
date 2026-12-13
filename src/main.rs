@@ -8,6 +8,7 @@ mod build;
 mod corridor;
 mod edit;
 mod editor;
+mod hud;
 mod images;
 mod index;
 mod layout;
@@ -91,6 +92,34 @@ struct App {
     /// Most doorways in one frame that showed nothing beyond them for want
     /// of engine views (verify report).
     most_over_budget: u32,
+    /// A fixed view for screenshots (PALACE_VIEW), and whether it is set up.
+    view: Option<View>,
+    view_set: bool,
+    /// The room name shown large on entering, and the fading key hints.
+    title: hud::TitleCard,
+    hints: hud::Hints,
+}
+
+/// Fixed views for screenshots (`PALACE_VIEW=hall|gallery|closeup|edit`):
+/// the palace opens, the visitor stands at one pose and nothing moves, so
+/// before and after shots of a look change line up.
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum View {
+    Hall,
+    Gallery,
+    Closeup,
+    Edit,
+}
+
+fn view_from_env() -> EngineResult<Option<View>> {
+    match std::env::var("PALACE_VIEW").ok().as_deref() {
+        None | Some("") => Ok(None),
+        Some("hall") => Ok(Some(View::Hall)),
+        Some("gallery") => Ok(Some(View::Gallery)),
+        Some("closeup") => Ok(Some(View::Closeup)),
+        Some("edit") => Ok(Some(View::Edit)),
+        Some(other) => Err(EngineError::InvalidValue(format!("PALACE_VIEW={other:?}: use hall, gallery, closeup or edit"))),
+    }
 }
 
 fn main() -> EngineResult<()> {
@@ -110,6 +139,10 @@ fn main() -> EngineResult<()> {
         props: std::rc::Rc::new(palace::Props::load()?),
         editor: editor::Editor::default(),
         most_over_budget: 0,
+        view: view_from_env()?,
+        view_set: false,
+        title: hud::TitleCard::default(),
+        hints: hud::Hints::default(),
     };
     let settings = Settings::default().window(1600, 900).vsync(false);
     Engine::run_with_settings("Memory palace", settings, move |world, frame| app.frame(world, frame))
@@ -138,6 +171,7 @@ impl App {
 
     fn frame(&mut self, world: &mut World, frame: &Frame) -> EngineResult<()> {
         if frame.first {
+            hud::install_fonts(frame.ui.ctx());
             setup_scene(world);
             self.stage = Some(self.open(world)?);
         }
@@ -274,9 +308,17 @@ impl App {
             self.fade = Some(Fade { t: 0.0, swapped: false });
         }
 
-        match demo {
-            Some(d) => d.drive(world, frame, palace, walker, &mut self.editor)?,
-            None => drive(world, frame, palace, walker, self.editor.on),
+        if let Some(v) = self.view {
+            if !self.view_set {
+                self.view_set = true;
+                stage_view(world, frame, palace, walker, &mut self.editor, v)?;
+            }
+            walker.walk(Vec3::ZERO, 0.0, frame.dt, &[]);
+        } else {
+            match demo {
+                Some(d) => d.drive(world, frame, palace, walker, &mut self.editor)?,
+                None => drive(world, frame, palace, walker, self.editor.on),
+            }
         }
         // Through a door: the portal moves the eye to the room beyond.
         let mut eye = walker.eye();
@@ -294,7 +336,7 @@ impl App {
         world.look_first_person(eye, yaw, pitch);
 
         let focal_px = frame.height as f32 * 0.5 / (FOV.to_radians() * 0.5).tan();
-        palace.update_pictures(world, eye, focal_px, demo.is_some())?;
+        palace.update_pictures(world, eye, focal_px, demo.is_some() || self.view.is_some())?;
         self.editor.frame(world, frame, palace, walker.feet, eye)?;
         if let Some(n) = &palace.notice {
             frame.ui.text_styled(Anchor::Top, n, 15.0, rgb(255, 190, 170));
@@ -317,13 +359,18 @@ impl App {
         if pending.is_some() {
             frame.ui.text_styled(Anchor::TopRight, "Your library changed: it updates when you are back in the entrance hall", 14.0, rgb(240, 220, 170));
         }
+        if self.fade.is_none() {
+            self.title.enter(palace.current, &node.name, node.items.len(), frame.time);
+        }
+        if !self.editor.on && !walker.focused() {
+            self.title.draw(frame);
+        }
         if !self.editor.on {
-            let hint = if walker.focused() {
-                "Click or move to step back"
+            if walker.focused() {
+                frame.ui.text_styled(Anchor::Bottom, "Click or move to step back", 16.0, rgb(232, 222, 205));
             } else {
-                "WASD walk, Shift faster, right mouse look, click a picture to look closely, Tab to shape this room"
-            };
-            frame.ui.text_styled(Anchor::Bottom, hint, 15.0, rgb(225, 215, 200));
+                self.hints.draw(frame, "WASD walk, Shift faster, right mouse look, click a picture to look closely, Tab to shape this room");
+            }
         }
 
         let s = &palace.stats;
@@ -371,6 +418,22 @@ fn setup_scene(world: &mut World) {
     // and deeper views only see this room again through the door back,
     // which costs the engine three views per doorway per level.
     world.set_portal_recursion(1);
+    // The look of a gallery at night: lamplight on deep walls, a cool fill in
+    // the shadows, grime in the corners and wear on the edges, and an eye
+    // that settles as one walks from a bright hall into a darker room.
+    if let Ok(w) = Weathering::new(0.25, 0.55) {
+        world.set_weathering(w);
+    }
+    world.set_eye_adaptation(EyeAdaptation::default().compensation(-0.2).ok());
+    let _ = world.set_color_grade(ColorGrade {
+        contrast: 1.08,
+        saturation: 1.06,
+        temperature: 0.04,
+        shadows: Vec3::new(0.9, 0.95, 1.06),
+        highlights: Vec3::new(1.03, 1.0, 0.96),
+        vignette: 0.28,
+        ..ColorGrade::default()
+    });
 }
 
 /// Stand in the middle of the entrance hall facing its first door.
@@ -381,6 +444,43 @@ fn start_pose(palace: &Palace) -> Walker {
     let feet = room.origin + Vec3::new(c.x, 0.0, c.y);
     let yaw = room.doors.first().map_or(0.0, |d| palace::yaw_of(d.at - feet));
     Walker::new(feet, yaw)
+}
+
+/// Put the visitor at the pose of a fixed view (see [`View`]).
+fn stage_view(world: &mut World, frame: &Frame, palace: &mut Palace, walker: &mut Walker, editor: &mut editor::Editor, view: View) -> EngineResult<()> {
+    if view == View::Hall {
+        *walker = start_pose(palace);
+        walker.turn(32.0, 5.0);
+        return Ok(());
+    }
+    // The fullest gallery, seen along its long wall from near one end.
+    let node = (0..palace.tree.nodes.len()).max_by_key(|&n| palace.node(n).items.len()).unwrap_or(Tree::ROOT);
+    palace.ensure_around(world, node)?;
+    let room = &palace.rooms[&node];
+    let (lo, hi) = room.plan.floor.iter().fold((Vec2::splat(f32::MAX), Vec2::splat(f32::MIN)), |(lo, hi), p| (lo.min(*p), hi.max(*p)));
+    let size = hi - lo;
+    let feet = room.origin + Vec3::new(lo.x + size.x * 0.2, 0.0, lo.y + size.y * 0.62);
+    let aim = room.origin + Vec3::new(hi.x - size.x * 0.1, 0.0, lo.y);
+    *walker = Walker::new(feet, palace::yaw_of(aim - feet));
+    walker.turn(0.0, 6.0);
+    match view {
+        View::Closeup => {
+            if let Some(p) = palace.rooms[&node].pictures.get(3).or(palace.rooms[&node].pictures.first()) {
+                walker.look_at(p.center, p.normal, p.h, p.w, FOV, frame.aspect);
+            }
+        }
+        View::Edit => {
+            editor.set_on(world, true);
+            let shape = palace.shape_of(node);
+            let (yaw, pitch) = walker.view();
+            let dir = Vec3::new(yaw.to_radians().sin() * pitch.to_radians().cos(), pitch.to_radians().sin(), yaw.to_radians().cos() * pitch.to_radians().cos());
+            if let Some((part, _, _)) = edit::pick(&shape, walker.eye() - palace.rooms[&node].origin, dir) {
+                editor.selected = vec![part];
+            }
+        }
+        _ => {}
+    }
+    Ok(())
 }
 
 /// The visitor's own input.

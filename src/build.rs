@@ -6,6 +6,7 @@
 //! colour: no material of our own (Toolbox SHADERS.md: looks are data).
 
 use crate::plan::{Plan, DOOR_H, DOOR_W, FRAME, MAT, WALL_T};
+use engine::glam::Vec2;
 use engine::prelude::*;
 use engine::texgen::{self, FacadeLayer, MedievalLayer};
 
@@ -17,6 +18,8 @@ pub struct RoomMeshes {
     pub stone: Mesh,
     pub frames: Mesh,
     pub mats: Mesh,
+    /// Dado panelling: dark wood along the lower walls.
+    pub wood: Mesh,
 }
 
 /// The palette of the marble gallery style.
@@ -87,8 +90,10 @@ pub fn room_meshes(plan: &Plan, style: &Style) -> EngineResult<RoomMeshes> {
     let mut stone = Mesh::new();
     let mut frames = Mesh::new();
     let mut mats = Mesh::new();
+    let mut wood = Mesh::new();
     let h = plan.height;
     let up = Vec3::Y;
+    let wood_c = rgb(188, 138, 94);
     for e in 0..plan.floor.len() {
         let (a, _) = plan.edge(e);
         let (d2, n2) = plan.edge_frame(e);
@@ -107,53 +112,174 @@ pub fn room_meshes(plan: &Plan, style: &Style) -> EngineResult<RoomMeshes> {
             }
             let mid = a3 + d * ((s0 + s1) * 0.5) - n * (WALL_T * 0.5) + up * (h * 0.5);
             push_box(&mut walls, mid, d, up, n, Vec3::new((s1 - s0) * 0.5, h * 0.5, WALL_T * 0.5), style.wall)?;
-            // Skirting board along the inner face.
-            let skirt = a3 + d * ((s0.max(0.0) + s1.min(len)) * 0.5) + n * 0.02 + up * 0.11;
-            let half = (s1.min(len) - s0.max(0.0)) * 0.5;
-            if half > 0.01 {
-                push_box(&mut stone, skirt, d, up, n, Vec3::new(half, 0.11, 0.025), style.stone)?;
+            // Dado panelling along the inner face, stopping short of door
+            // surrounds and running into the corners.
+            let p0 = if k == 0 { 0.0 } else { s0 + 0.42 };
+            let p1 = if k == last { len } else { s1 - 0.42 };
+            if p1 - p0 > 0.2 {
+                dado(&mut wood, &mut stone, a3, d, n, p0, p1, wood_c, style.stone)?;
             }
         }
-        // Cornice under the ceiling, the whole edge.
-        let cornice = a3 + d * (len * 0.5) + n * 0.07 + up * (h - 0.16);
-        push_box(&mut stone, cornice, d, up, n, Vec3::new(len * 0.5 + 0.07, 0.16, 0.07), style.stone)?;
-        // Over each door, the wall above the opening, and a stone surround.
+        // A stepped cornice under the ceiling, the whole edge, and a frieze
+        // band below it.
+        for (y, hh, depth) in [(h - 0.09, 0.09, 0.2), (h - 0.24, 0.07, 0.14), (h - 0.36, 0.05, 0.09), (h - 0.47, 0.03, 0.05)] {
+            let c = a3 + d * (len * 0.5) + n * (depth * 0.5) + up * y;
+            push_box(&mut stone, c, d, up, n, Vec3::new(len * 0.5 + depth, hh, depth * 0.5), style.stone)?;
+        }
+        // Over each door, the wall above the opening, and a carved surround.
         for door in plan.doors.iter().filter(|dr| dr.edge == e) {
             let c = a3 + d * door.at;
             let lintel = c - n * (WALL_T * 0.5) + up * ((DOOR_H + h) * 0.5);
             push_box(&mut walls, lintel, d, up, n, Vec3::new(DOOR_W * 0.5, (h - DOOR_H) * 0.5, WALL_T * 0.5), style.wall)?;
             for side in [-1.0f32, 1.0] {
-                let post = c + d * (side * (DOOR_W * 0.5 + 0.17)) + n * 0.06 + up * (DOOR_H * 0.5);
-                push_box(&mut stone, post, d, up, n, Vec3::new(0.17, DOOR_H * 0.5, 0.12), style.stone)?;
+                let x = side * (DOOR_W * 0.5 + 0.17);
+                // Pilaster on a plinth, under a capital.
+                let post = c + d * x + n * 0.06 + up * (DOOR_H * 0.5);
+                push_box(&mut stone, post, d, up, n, Vec3::new(0.15, DOOR_H * 0.5, 0.12), style.stone)?;
+                let plinth = c + d * x + n * 0.08 + up * 0.17;
+                push_box(&mut stone, plinth, d, up, n, Vec3::new(0.2, 0.17, 0.15), style.stone)?;
+                let capital = c + d * x + n * 0.08 + up * (DOOR_H - 0.06);
+                push_box(&mut stone, capital, d, up, n, Vec3::new(0.21, 0.07, 0.15), style.stone)?;
+                // Fluting: two shallow grooves read as raised strips.
+                for f in [-0.07f32, 0.0, 0.07] {
+                    let strip = c + d * (x + f) + n * 0.185 + up * (DOOR_H * 0.5);
+                    push_box(&mut stone, strip, d, up, n, Vec3::new(0.018, DOOR_H * 0.42, 0.006), style.stone)?;
+                }
                 // Reveal: the stone lining the opening's sides.
                 let reveal = c + d * (side * (DOOR_W * 0.5 - 0.03)) - n * (WALL_T * 0.5) + up * (DOOR_H * 0.5);
                 push_box(&mut stone, reveal, d, up, n, Vec3::new(0.03, DOOR_H * 0.5, WALL_T * 0.5 + 0.06), style.stone)?;
             }
-            let head = c + n * 0.08 + up * (DOOR_H + 0.22);
-            push_box(&mut stone, head, d, up, n, Vec3::new(DOOR_W * 0.5 + 0.42, 0.22, 0.14), style.stone)?;
-            let keystone = c + n * 0.16 + up * (DOOR_H + 0.3);
-            push_box(&mut stone, keystone, d, up, n, Vec3::new(0.16, 0.3, 0.1), style.stone)?;
+            // Entablature: architrave, frieze, projecting cornice.
+            let arch = c + n * 0.08 + up * (DOOR_H + 0.08);
+            push_box(&mut stone, arch, d, up, n, Vec3::new(DOOR_W * 0.5 + 0.4, 0.08, 0.13), style.stone)?;
+            let frieze = c + n * 0.06 + up * (DOOR_H + 0.3);
+            push_box(&mut stone, frieze, d, up, n, Vec3::new(DOOR_W * 0.5 + 0.36, 0.14, 0.1), style.stone)?;
+            let top = c + n * 0.12 + up * (DOOR_H + 0.5);
+            push_box(&mut stone, top, d, up, n, Vec3::new(DOOR_W * 0.5 + 0.48, 0.06, 0.18), style.stone)?;
+            let keystone = c + n * 0.16 + up * (DOOR_H + 0.12);
+            push_box(&mut stone, keystone, d, up, n, Vec3::new(0.13, 0.17, 0.09), style.stone)?;
         }
     }
-    // Frames and mats round every picture.
+    // Deep gilded frames round every picture: an outer moulding standing
+    // well off the wall, a stepped inner lip and a fine bead at the edge.
     for hg in &plan.hung {
         let n = hg.normal;
-        let d = up.cross(n); // right as seen from the room... any tangent works
+        let d = up.cross(n);
         let c = hg.center;
         let (fw, fh) = (hg.w * 0.5 + MAT + FRAME, hg.h * 0.5 + MAT + FRAME);
-        let depth = 0.045;
-        let back = c - n * 0.02;
-        // Four bars.
-        push_box(&mut frames, back + up * (fh - FRAME * 0.5), d, up, n, Vec3::new(fw, FRAME * 0.5, depth), style.frame)?;
-        push_box(&mut frames, back - up * (fh - FRAME * 0.5), d, up, n, Vec3::new(fw, FRAME * 0.5, depth), style.frame)?;
-        push_box(&mut frames, back + d * (fw - FRAME * 0.5), d, up, n, Vec3::new(FRAME * 0.5, fh - FRAME, depth), style.frame)?;
-        push_box(&mut frames, back - d * (fw - FRAME * 0.5), d, up, n, Vec3::new(FRAME * 0.5, fh - FRAME, depth), style.frame)?;
+        ring(&mut frames, c + n * 0.008, d, up, n, fw, fh, FRAME, 0.05, style.frame)?;
+        ring(&mut frames, c + n * 0.03, d, up, n, fw - FRAME * 0.45, fh - FRAME * 0.45, FRAME * 0.4, 0.02, style.frame)?;
+        ring(&mut frames, c + n * 0.016, d, up, n, fw - FRAME + 0.012, fh - FRAME + 0.012, 0.016, 0.014, style.frame)?;
+        ring(&mut frames, c + n * 0.03, d, up, n, fw + 0.008, fh + 0.008, 0.014, 0.012, style.frame)?;
         // The mat sits just behind the picture surface.
         push_box(&mut mats, c - n * 0.03, d, up, n, Vec3::new(fw - FRAME, fh - FRAME, 0.02), style.mat)?;
     }
+    coffers(plan, &mut stone, style.stone)?;
     let floor = flat(plan, 0.0, true, style.floor)?;
     let ceiling = flat(plan, h, false, style.ceiling)?;
-    Ok(RoomMeshes { walls, floor, ceiling, stone, frames, mats })
+    Ok(RoomMeshes { walls, floor, ceiling, stone, frames, mats, wood })
+}
+
+/// Four bars round a rectangle: outer half sizes `fw` x `fh`, bars `bar`
+/// wide, centred `depth` either side of `c` along the normal.
+#[allow(clippy::too_many_arguments)]
+fn ring(m: &mut Mesh, c: Vec3, d: Vec3, up: Vec3, n: Vec3, fw: f32, fh: f32, bar: f32, depth: f32, color: Color) -> EngineResult<()> {
+    push_box(m, c + up * (fh - bar * 0.5), d, up, n, Vec3::new(fw, bar * 0.5, depth), color)?;
+    push_box(m, c - up * (fh - bar * 0.5), d, up, n, Vec3::new(fw, bar * 0.5, depth), color)?;
+    push_box(m, c + d * (fw - bar * 0.5), d, up, n, Vec3::new(bar * 0.5, fh - bar, depth), color)?;
+    push_box(m, c - d * (fw - bar * 0.5), d, up, n, Vec3::new(bar * 0.5, fh - bar, depth), color)
+}
+
+/// Dado panelling from `p0` to `p1` along a wall: a panel face, raised
+/// stiles, a moulded rail on top and a stone skirting in front.
+#[allow(clippy::too_many_arguments)]
+fn dado(wood: &mut Mesh, stone: &mut Mesh, a: Vec3, d: Vec3, n: Vec3, p0: f32, p1: f32, color: Color, stone_c: Color) -> EngineResult<()> {
+    let up = Vec3::Y;
+    let half = (p1 - p0) * 0.5;
+    let mid = a + d * ((p0 + p1) * 0.5);
+    push_box(wood, mid + n * 0.018 + up * 0.38, d, up, n, Vec3::new(half, 0.38, 0.018), color)?;
+    // Rail and its lip (kept under the lowest picture frames).
+    push_box(wood, mid + n * 0.045 + up * 0.77, d, up, n, Vec3::new(half, 0.03, 0.045), color)?;
+    push_box(wood, mid + n * 0.07 + up * 0.805, d, up, n, Vec3::new(half, 0.01, 0.03), color)?;
+    // Rails framing the panels.
+    push_box(wood, mid + n * 0.04 + up * 0.25, d, up, n, Vec3::new(half, 0.022, 0.022), color)?;
+    push_box(wood, mid + n * 0.04 + up * 0.68, d, up, n, Vec3::new(half, 0.022, 0.022), color)?;
+    // Stiles, about every 1.1 m.
+    let count = ((p1 - p0) / 1.1).round().max(1.0) as usize;
+    for k in 0..=count {
+        let s = p0 + (p1 - p0) * k as f32 / count as f32;
+        let s = s.clamp(p0 + 0.04, p1 - 0.04);
+        push_box(wood, a + d * s + n * 0.04 + up * 0.465, d, up, n, Vec3::new(0.04, 0.2, 0.022), color)?;
+    }
+    // Skirting: a stone plinth with a rounded-looking top step.
+    push_box(stone, mid + n * 0.05 + up * 0.11, d, up, n, Vec3::new(half, 0.11, 0.05), stone_c)?;
+    push_box(stone, mid + n * 0.06 + up * 0.235, d, up, n, Vec3::new(half, 0.015, 0.04), stone_c)
+}
+
+/// A coffered ceiling: a grid of deep beams about every 2.6 m, clipped to
+/// the room's polygon.
+fn coffers(plan: &Plan, m: &mut Mesh, color: Color) -> EngineResult<()> {
+    let (lo, hi) = plan.floor.iter().fold((Vec2::splat(f32::MAX), Vec2::splat(f32::MIN)), |(lo, hi), p| (lo.min(*p), hi.max(*p)));
+    let h = plan.height;
+    let (beam_w, beam_d) = (0.2, 0.32);
+    for axis in 0..2 {
+        // Lines of constant z (axis 0) or constant x (axis 1).
+        let (a0, a1) = if axis == 0 { (lo.y, hi.y) } else { (lo.x, hi.x) };
+        let count = ((a1 - a0) / 2.6).round().max(2.0) as usize;
+        for k in 1..count {
+            let v = a0 + (a1 - a0) * k as f32 / count as f32;
+            for (s0, s1) in inside_spans(&plan.floor, axis, v) {
+                let (s0, s1) = (s0 + 0.18, s1 - 0.18); // stop at the cornice
+                if s1 - s0 < 0.5 {
+                    continue;
+                }
+                let mid = (s0 + s1) * 0.5;
+                let (c, dir) = if axis == 0 { (Vec3::new(mid, h - beam_d * 0.5, v), Vec3::X) } else { (Vec3::new(v, h - beam_d * 0.5, mid), Vec3::Z) };
+                let side = Vec3::Y.cross(dir);
+                push_box(m, c, dir, Vec3::Y, side, Vec3::new((s1 - s0) * 0.5, beam_d * 0.5, beam_w * 0.5), color)?;
+                // A fillet under each beam.
+                push_box(m, c - Vec3::Y * (beam_d * 0.5 + 0.02), dir, Vec3::Y, side, Vec3::new((s1 - s0) * 0.5, 0.02, beam_w * 0.32), color)?;
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Where a line of constant z (axis 0) or x (axis 1) runs inside a polygon:
+/// sorted (from, to) along the other coordinate.
+fn inside_spans(poly: &[Vec2], axis: usize, v: f32) -> Vec<(f32, f32)> {
+    let n = poly.len();
+    let mut cuts = Vec::new();
+    for i in 0..n {
+        let (a, b) = (poly[i], poly[(i + 1) % n]);
+        let (av, bv, au, bu) = if axis == 0 { (a.y, b.y, a.x, b.x) } else { (a.x, b.x, a.y, b.y) };
+        if (av > v) != (bv > v) {
+            cuts.push(au + (v - av) / (bv - av) * (bu - au));
+        }
+    }
+    cuts.sort_by(f32::total_cmp);
+    cuts.chunks(2).filter(|c| c.len() == 2).map(|c| (c[0], c[1])).collect()
+}
+
+/// A brass wall sconce, made round its wall plate (origin on the wall,
+/// facing +Z): a plate, a curved-looking arm, a cup and a glass shade. The
+/// glow mesh is the lit shade.
+pub fn sconce() -> EngineResult<(Mesh, Mesh)> {
+    let brass_c = rgb(196, 152, 84);
+    let mut brass = Mesh::new();
+    let (x, y, z) = (Vec3::X, Vec3::Y, Vec3::Z);
+    push_box(&mut brass, Vec3::new(0.0, 0.0, 0.012), x, y, z, Vec3::new(0.07, 0.14, 0.012), brass_c)?;
+    push_box(&mut brass, Vec3::new(0.0, -0.02, 0.07), x, y, z, Vec3::new(0.015, 0.015, 0.06), brass_c)?;
+    push_box(&mut brass, Vec3::new(0.0, 0.05, 0.14), x, y, z, Vec3::new(0.015, 0.075, 0.015), brass_c)?;
+    push_box(&mut brass, Vec3::new(0.0, 0.07, 0.19), x, y, z, Vec3::new(0.015, 0.015, 0.05), brass_c)?;
+    brass.append_translated(&Shape::cylinder((0.0, 0.0, 0.0), Vec3::Y, 0.045, 0.04, 12, brass_c)?, Vec3::new(0.0, 0.1, 0.24))?;
+    brass.set_surface_material(SurfaceMaterial { roughness: 0.28, metallic: 0.95, ..SurfaceMaterial::default() });
+    let mut glow = Shape::cylinder((0.0, 0.0, 0.0), Vec3::Y, 0.06, 0.16, 14, rgb(255, 226, 180))?;
+    glow.append_translated(&Shape::ball((0.0, 0.0, 0.0), 0.06, rgb(255, 226, 180))?, Vec3::new(0.0, 0.08, 0.0))?;
+    let mut shade = Mesh::new();
+    shade.append_translated(&glow, Vec3::new(0.0, 0.2, 0.24))?;
+    shade.set_surface_material(SurfaceMaterial { roughness: 0.4, emission: 3.0, ..SurfaceMaterial::default() });
+    Ok((brass, shade))
 }
 
 /// The floor (facing up) or ceiling (facing down) polygon.
@@ -213,10 +339,12 @@ pub fn finishes(surface: Surface) -> Vec<Finish> {
             fin("Warm stucco", F::Stucco, 2.0, rgb(176, 152, 122), 0.9),
             fin("Cream plaster", F::Plaster, 3.0, rgb(232, 218, 190), 0.9),
             fin("Sage plaster", F::Plaster, 3.0, rgb(140, 158, 128), 0.9),
-            fin("Oxblood plaster", F::Plaster, 3.0, rgb(128, 46, 40), 0.85),
+            fin("Oxblood plaster", F::Plaster, 3.0, rgb(146, 44, 40), 0.85),
+            fin("Gallery green", F::Plaster, 3.0, rgb(64, 100, 78), 0.85),
+            fin("Prussian blue", F::Plaster, 3.0, rgb(64, 92, 138), 0.85),
             fin("Midnight plaster", F::Plaster, 3.0, rgb(44, 56, 88), 0.85),
             fin("Limewash", M::Limewash, 2.4, rgb(240, 236, 226), 0.95),
-            fin("Limestone", F::Limestone, 3.0, rgb(255, 255, 255), 0.8),
+            fin("Limestone", F::Limestone, 3.0, rgb(236, 228, 214), 0.8),
             fin("Sandstone", F::Sandstone, 2.4, rgb(255, 255, 255), 0.85),
             fin("Red brick", F::BrickRed, 2.25, rgb(255, 255, 255), 0.9),
             fin("White brick", F::BrickWhite, 2.25, rgb(255, 255, 255), 0.9),
@@ -271,6 +399,8 @@ pub fn dress(m: &mut RoomMeshes, look: &crate::edit::Look) -> EngineResult<()> {
     }
     texgen::layer(FacadeLayer::Limestone).apply_scaled(&mut m.stone, 1.6)?;
     texgen::layer(MedievalLayer::Oak).apply_scaled(&mut m.frames, 0.6)?;
+    texgen::layer(MedievalLayer::Oak).apply_scaled(&mut m.wood, 1.2)?;
+    m.wood.set_surface_material(SurfaceMaterial { roughness: 0.42, ..SurfaceMaterial::default() });
     // Gilded: the oak grain shows through as worn gold leaf.
     m.frames.set_surface_material(SurfaceMaterial { roughness: 0.32, metallic: 0.85, ..SurfaceMaterial::default() });
     m.mats.set_surface_material(SurfaceMaterial { roughness: 0.9, ..SurfaceMaterial::default() });
@@ -307,5 +437,9 @@ mod tests {
             assert_eq!(sorted.len(), names.len(), "{s:?}");
         }
         assert!(finish(Surface::Floor, "Lava").is_err());
+        for key in ["a", "b", "c", "d", "e"] {
+            style(&crate::edit::Look::for_room(key, false)).unwrap();
+        }
+        style(&crate::edit::Look::for_room("x", true)).unwrap();
     }
 }

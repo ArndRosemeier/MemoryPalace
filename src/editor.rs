@@ -28,6 +28,22 @@ const UNDO_DEPTH: usize = 100;
 /// How long a message stays on screen.
 const MESSAGE_TIME: f32 = 3.5;
 
+/// The selection outline breathes, so it reads as "this one" at a glance.
+const PULSE: &str = r#"
+fn material(m: MaterialIn, base: MaterialOut) -> MaterialOut {
+    var o = base;
+    let beat = 0.5 + 0.5 * sin(m.time * 4.2);
+    o.emission = vec3<f32>(1.0, 0.62, 0.20) * (1.3 + 2.2 * beat);
+    return o;
+}
+"#;
+
+/// A short sound where the editor did (or refused) something.
+fn knock(world: &mut World, at: Vec3, ok: bool) {
+    let stock = if ok { Stock::KnockSoft } else { Stock::KnockHard };
+    world.play_sound(&Sound::stock(stock, 0), PlaySound::at(at));
+}
+
 #[derive(Default)]
 pub struct Editor {
     pub on: bool,
@@ -48,6 +64,8 @@ pub struct Editor {
     room: usize,
     message: Option<(String, f32)>,
     swatches: HashMap<String, egui::TextureHandle>,
+    /// The breathing glow of the selected outline.
+    pulse: Option<CustomMaterialId>,
 }
 
 impl Editor {
@@ -138,9 +156,13 @@ impl Editor {
                 self.wheel = 0.0;
                 break;
             }
-            if let Err(e) = self.nudge(world, palace, feet, eye, ray_dir, away, step, frame.time)? {
-                self.say(e, frame.time);
-                self.wheel = 0.0;
+            match self.nudge(world, palace, feet, eye, ray_dir, away, step, frame.time)? {
+                Ok(()) => knock(world, eye + ray_dir * 2.0, true),
+                Err(e) => {
+                    knock(world, eye + ray_dir * 2.0, false);
+                    self.say(e, frame.time);
+                    self.wheel = 0.0;
+                }
             }
         }
 
@@ -324,8 +346,13 @@ impl Editor {
             });
         });
         if let Some(name) = chosen {
-            if let Err(e) = self.set_finish(world, palace, feet, surface, name, now)? {
-                self.say(e, now);
+            let eye = feet + Vec3::Y * 1.6;
+            match self.set_finish(world, palace, feet, surface, name, now)? {
+                Ok(()) => knock(world, eye, true),
+                Err(e) => {
+                    knock(world, eye, false);
+                    self.say(e, now);
+                }
             }
         }
         Ok(())
@@ -366,7 +393,8 @@ impl Editor {
             Some(Part::Floor) => "Choose a floor below. Escape: deselect",
             Some(_) => "Wheel moves it away or towards you (Shift: 10 cm). Ctrl+Z undo. Escape: deselect",
         };
-        frame.ui.text_styled(Anchor::Bottom, hint, 15.0, rgb(255, 226, 180));
+        frame.ui.text_styled(Anchor::Top, measure(&palace.shape_of(palace.current), self.selected.first().copied()), 16.0, rgb(240, 228, 206));
+        frame.ui.text_styled(Anchor::Bottom, hint, 16.0, rgb(255, 226, 180));
         if let Some((text, at)) = &self.message {
             if frame.time - at < MESSAGE_TIME {
                 frame.ui.text_styled(Anchor::Center, text, 18.0, rgb(255, 196, 160));
@@ -404,11 +432,32 @@ impl Editor {
                 outline(&mut m, &shape, p, t, color)?;
             }
             m.set_surface_material(SurfaceMaterial { emission: glow, roughness: 0.6, ..SurfaceMaterial::default() });
-            self.outline.push(world.place(m, Place::new(origin.x, origin.y, origin.z))?);
+            let id = world.place(m, Place::new(origin.x, origin.y, origin.z))?;
+            if glow > 2.0 {
+                let pulse = match self.pulse {
+                    Some(p) => p,
+                    None => *self.pulse.insert(world.add_material(CustomMaterial::new("selection pulse", PULSE))?),
+                };
+                world.set_custom_material(id, pulse)?;
+            }
+            self.outline.push(id);
         }
         self.outline_for = Some(key);
         Ok(())
     }
+}
+
+/// The room's size, and the selected part's, in words.
+fn measure(s: &edit::Shape, part: Option<Part>) -> String {
+    let (lo, hi) = s.floor.iter().fold((Vec2::splat(f32::MAX), Vec2::splat(f32::MIN)), |(lo, hi), p| (lo.min(*p), hi.max(*p)));
+    let size = hi - lo;
+    let room = format!("{:.1} × {:.1} m, {:.0} m², ceiling {:.1} m", size.x, size.y, s.area(), s.height);
+    let part = match part {
+        Some(Part::Wall(e)) => format!("  ·  wall {:.2} m long", s.edge_len(e)),
+        Some(Part::Stretch { from, to, .. }) => format!("  ·  stretch {:.2} m wide", to - from),
+        _ => String::new(),
+    };
+    room + &part
 }
 
 /// The wall a picked part lies on, for marking stretches.
@@ -469,5 +518,18 @@ fn outline(m: &mut Mesh, s: &edit::Shape, part: Part, t: f32, color: Color) -> E
         }
         Part::Floor => ring(m, t),
         Part::Ceiling => ring(m, h - t),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_readout_names_the_room_and_the_wall() {
+        let floor = vec![Vec2::new(0.0, 0.0), Vec2::new(12.0, 0.0), Vec2::new(12.0, 8.0), Vec2::new(0.0, 8.0)];
+        let s = edit::Shape { floor, height: 5.2, doors: vec![], look: edit::Look::default() };
+        assert_eq!(measure(&s, None), "12.0 × 8.0 m, 96 m², ceiling 5.2 m");
+        assert!(measure(&s, Some(Part::Wall(1))).ends_with("wall 8.00 m long"));
     }
 }

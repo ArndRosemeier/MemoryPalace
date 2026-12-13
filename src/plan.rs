@@ -325,16 +325,13 @@ fn hang(plan: &mut Plan, sizes: &[(f32, f32)], two_rows: bool) -> bool {
             let col = &columns[c];
             for (row, &slot) in col.iter().enumerate() {
                 let (pw, ph) = sizes[slot];
-                let y = if col.len() == 2 {
-                    if row == 0 {
-                        EYE_ROW + 0.85
-                    } else {
-                        EYE_ROW - 0.65 + 0.15
-                    }
-                } else {
-                    EYE_ROW
+                // Two rows: the lower one clear of the dado rail (0.81 m), the
+                // upper one above it with a gap.
+                let y = match (col.len(), row) {
+                    (2, 0) => 3.15,
+                    (2, _) => 1.5,
+                    _ => EYE_ROW,
                 };
-                let y = if col.len() == 2 && row == 0 { y + 0.2 } else { y };
                 plan.hung.push(Hung { slot, center: Vec3::new(base.x, y, base.y), normal: Vec3::new(n.x, 0.0, n.y), w: pw, h: ph });
             }
             s += w + gap;

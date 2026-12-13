@@ -63,6 +63,8 @@ pub struct Room {
     pub pictures: Vec<Picture>,
     entities: Vec<EntityId>,
     lamps: Vec<LampId>,
+    /// Thin haze in the air, so the picture lights show as soft beams.
+    haze: Option<engine::local_fog::LocalFogId>,
     /// Things standing in the room the visitor walks round (benches), as
     /// world (x, z) segments.
     obstacles: Vec<(Vec2, Vec2)>,
@@ -72,6 +74,9 @@ pub struct Room {
 pub struct Props {
     light: ModelScene,
     bench: ModelScene,
+    /// Rug textures (generated with an image model, see docs/ASSETS.md),
+    /// shared by every rug that shows them.
+    rugs: Vec<engine::mesh::AlbedoMap>,
 }
 
 impl Props {
@@ -79,6 +84,13 @@ impl Props {
         Ok(Props {
             light: Model::load_scene_bytes(include_bytes!("../assets/props/prop_gallery_picture_light.glb"))?,
             bench: Model::load_scene_bytes(include_bytes!("../assets/props/prop_gallery_bench.glb"))?,
+            rugs: [&include_bytes!("../assets/rugs/rug_persian.jpg")[..], &include_bytes!("../assets/rugs/rug_green.jpg")[..]]
+                .iter()
+                .map(|bytes| {
+                    let im = image::load_from_memory(bytes).map_err(|e| EngineError::InvalidValue(format!("rug texture: {e}")))?.to_rgba8();
+                    Ok(engine::mesh::AlbedoMap { width: im.width(), height: im.height(), rgba: im.into_raw().into() })
+                })
+                .collect::<EngineResult<_>>()?,
         })
     }
 }
@@ -238,7 +250,7 @@ impl Palace {
         }
         match self.rooms.get(&node) {
             Some(r) => edit::Shape::of(&r.plan, r.look.clone()),
-            None => edit::Shape::of(&self.planned(node), Look::default()),
+            None => edit::Shape::of(&self.planned(node), self.first_look(node)),
         }
     }
 
@@ -267,7 +279,11 @@ impl Palace {
                 }
             }
         }
-        (self.planned(node), Look::default())
+        (self.planned(node), self.first_look(node))
+    }
+
+    fn first_look(&self, node: usize) -> Look {
+        Look::for_room(&self.room_key(node), self.tree.nodes[node].items.is_empty())
     }
 
     /// Change the current room's shape or finishes. `Ok(Err(reason))` when
@@ -335,7 +351,7 @@ impl Palace {
         build::dress(&mut meshes, &look)?;
         let at = Place::new(origin.x, origin.y, origin.z);
         let mut entities = Vec::new();
-        for m in [meshes.walls, meshes.floor, meshes.ceiling, meshes.stone, meshes.frames, meshes.mats] {
+        for m in [meshes.walls, meshes.floor, meshes.ceiling, meshes.stone, meshes.frames, meshes.mats, meshes.wood] {
             if m.face_count() > 0 {
                 entities.push(world.place(m, at)?);
             }
@@ -347,13 +363,12 @@ impl Palace {
             let target = targets[k];
             let door = Door { target, at: origin + p, normal: nrm, opening: None, veil: None, portal: None };
             // A name plate over every door.
-            let plate_at = door.at + nrm * 0.24 + Vec3::Y * (DOOR_H + 0.22);
-            let plate = world.place(
-                Shape::box_at((0.0, 0.0, 0.0), (0.9, 0.26, 0.04), rgb(70, 56, 34))?,
-                Place::new(plate_at.x, plate_at.y, plate_at.z).with_yaw_deg(yaw_of(nrm)),
-            )?;
+            let plate_at = door.at + nrm * 0.18 + Vec3::Y * (DOOR_H + 0.3);
+            let mut plate_mesh = Shape::box_at((0.0, 0.0, 0.0), (0.9, 0.22, 0.03), rgb(176, 132, 70))?;
+            plate_mesh.set_surface_material(SurfaceMaterial { roughness: 0.3, metallic: 0.9, ..SurfaceMaterial::default() });
+            let plate = world.place(plate_mesh, Place::new(plate_at.x, plate_at.y, plate_at.z).with_yaw_deg(yaw_of(nrm)))?;
             let label = if Some(target) == n.parent { format!("Back to {}", self.tree.nodes[target].name) } else { self.tree.nodes[target].name.clone() };
-            world.set_label(plate, Label::new(label).size(15.0).color(rgb(250, 236, 200)))?;
+            world.set_label(plate, Label::new(label).size(15.0).above(0.0).max_distance(25.0).color(rgb(250, 236, 200)))?;
             entities.push(plate);
             doors.push(door);
         }
@@ -374,7 +389,8 @@ impl Palace {
             self.loader.cancel(p.media);
             world.despawn(p.entity);
         }
-        let mut lamps = light(world, &plan, origin, pictures.is_empty())?;
+        let (mut lamps, sconces) = light(world, &plan, origin, pictures.is_empty())?;
+        entities.extend(sconces);
         // A brass picture light over every picture, each with its own warm cone.
         let mut light_places = Vec::new();
         for p in &pictures {
@@ -396,7 +412,12 @@ impl Palace {
         }
         // Benches only where there is something to sit and look at.
         let obstacles = if pictures.is_empty() { Vec::new() } else { self.place_benches(world, &plan, origin, &mut entities)? };
-        let mut room = Room { node, cell, origin, plan, look, doors, pictures, entities, lamps, obstacles };
+        self.lay_rug(world, &plan, origin, node, &mut entities)?;
+        let (lo, hi) = bounds(&plan);
+        let mid = origin + Vec3::new((lo.x + hi.x) * 0.5, plan.height * 0.5, (lo.y + hi.y) * 0.5);
+        let haze =
+            world.local_fog_mut().spawn(LocalFog::haze(mid, Vec3::new(hi.x - lo.x, plan.height, hi.y - lo.y)).visibility(240.0).color(rgb(236, 222, 200)))?;
+        let mut room = Room { node, cell, origin, plan, look, doors, pictures, entities, lamps, haze: Some(haze), obstacles };
         for d in &mut room.doors {
             d.veil = Some(veil(world, d)?);
         }
@@ -444,6 +465,68 @@ impl Palace {
         Ok(segs)
     }
 
+    /// A rug down the middle of the room: a runner under the benches in a
+    /// gallery, a big carpet in a hall. Only where it lies clear of walls.
+    fn lay_rug(&self, world: &mut World, plan: &Plan, origin: Vec3, node: usize, entities: &mut Vec<EntityId>) -> EngineResult<()> {
+        let (lo, hi) = bounds(plan);
+        let size = hi - lo;
+        let c = (lo + hi) * 0.5;
+        let hall = self.tree.nodes[node].items.is_empty();
+        let along_x = size.x >= size.y;
+        let (long, short) = (size.max_element(), size.min_element());
+        let (len, wid) = if hall { (long * 0.55, short * 0.5) } else { ((long - 5.0).max(2.5), (short * 0.32).clamp(1.6, 3.2)) };
+        if short < 5.0 || len < 2.0 {
+            return Ok(());
+        }
+        let (hx, hz) = if along_x { (len * 0.5, wid * 0.5) } else { (wid * 0.5, len * 0.5) };
+        let corners = [c + Vec2::new(-hx, -hz), c + Vec2::new(hx, -hz), c + Vec2::new(hx, hz), c + Vec2::new(-hx, hz)];
+        if corners.iter().any(|&p| !plan.contains(p) || plan.wall_distance(p) < 0.6) {
+            return Ok(());
+        }
+        let key = self.room_key(node);
+        let pick = if hall { 0 } else { key.bytes().map(|b| b as usize).sum::<usize>() % self.props.rugs.len() };
+        let mut m = Mesh::new();
+        // The texture runs along the rug's length.
+        let uv = |p: Vec2| {
+            let l = p - c;
+            if along_x {
+                [l.x / len + 0.5, l.y / wid + 0.5]
+            } else {
+                [l.y / len + 0.5, 1.0 - (l.x / wid + 0.5)]
+            }
+        };
+        let ids: Vec<PointId> = corners
+            .iter()
+            .map(|&p| {
+                let id = m.add_point((p.x, 0.012, p.y))?;
+                m.set_point_normal(id, Vec3::Y)?;
+                m.set_point_color(id, rgb(255, 255, 255))?;
+                m.set_point_uv(id, uv(p))?;
+                Ok(id)
+            })
+            .collect::<EngineResult<_>>()?;
+        m.add_quad(ids[3], ids[2], ids[1], ids[0])?;
+        m.set_albedo_map(self.props.rugs[pick].clone())?;
+        m.set_surface_material(SurfaceMaterial { roughness: 0.97, ..SurfaceMaterial::default() });
+        entities.push(world.place(m, Place::new(origin.x, origin.y, origin.z))?);
+        // Its edge: a slim band of wool so it lies on the floor, not in it.
+        let mut edge = Mesh::new();
+        let (d1, d2) = (corners[1] - corners[0], corners[3] - corners[0]);
+        let mid = (corners[0] + corners[2]) * 0.5;
+        build::push_box(
+            &mut edge,
+            Vec3::new(mid.x, 0.005, mid.y),
+            Vec3::new(d1.x, 0.0, d1.y).normalize(),
+            Vec3::Y,
+            Vec3::new(d2.x, 0.0, d2.y).normalize(),
+            Vec3::new(d1.length() * 0.5 + 0.01, 0.006, d2.length() * 0.5 + 0.01),
+            rgb(60, 30, 26),
+        )?;
+        edge.set_surface_material(SurfaceMaterial { roughness: 0.95, ..SurfaceMaterial::default() });
+        entities.push(world.place(edge, Place::new(origin.x, origin.y, origin.z))?);
+        Ok(())
+    }
+
     fn hang_placeholder(&self, world: &mut World, origin: Vec3, hg: &Hung, media: usize) -> EngineResult<Picture> {
         let m = &self.lib.media[media];
         let color = if m.kind == Kind::Video { rgb(24, 22, 26) } else { rgb(196, 190, 178) };
@@ -483,6 +566,9 @@ impl Palace {
         }
         for l in room.lamps {
             world.remove_lamp(l);
+        }
+        if let Some(h) = room.haze {
+            world.local_fog_mut().remove(h);
         }
         // Doors elsewhere that led here close again.
         for r in self.rooms.values_mut() {
@@ -757,27 +843,57 @@ fn veil(world: &mut World, d: &Door) -> EngineResult<EntityId> {
 
 /// A dim fill from the ceiling. Pictures carry their own lights; a room
 /// without pictures (a hall of doors) gets warm washes along its walls.
-fn light(world: &mut World, plan: &Plan, origin: Vec3, wash_walls: bool) -> EngineResult<Vec<LampId>> {
+/// A dim fill from the ceiling, and brass wall sconces: a pair flanking
+/// every door, and in halls (no pictures to carry their own lights) more
+/// along the walls between doors. Returns the lamps and the sconce meshes.
+fn light(world: &mut World, plan: &Plan, origin: Vec3, hall: bool) -> EngineResult<(Vec<LampId>, Vec<EntityId>)> {
     let (lo, hi) = bounds(plan);
     let c = (lo + hi) * 0.5;
     let size = (hi - lo).length();
-    let mut lamps = vec![world.add_lamp(Lamp::point(origin + Vec3::new(c.x, plan.height - 0.8, c.y), rgb(255, 222, 180), 1.6, size))?];
-    if wash_walls {
-        for e in 0..plan.floor.len() {
-            let (a, _) = plan.edge(e);
-            let (d, n) = plan.edge_frame(e);
-            let len = plan.edge_len(e);
-            let count = (len / 4.5).floor().max(1.0) as usize;
-            for k in 0..count {
-                let wall = a + d * (len * (k as f32 + 0.5) / count as f32);
-                let from = wall + n * 1.4;
-                let pos = origin + Vec3::new(from.x, plan.height - 0.4, from.y);
-                let aim = origin + Vec3::new(wall.x, 1.4, wall.y);
-                lamps.push(world.add_lamp(Lamp::spot(pos, (aim - pos).normalize(), 70.0, rgb(255, 210, 160), 6.0, plan.height + 5.0))?);
+    let fill = if hall { 1.2 } else { 2.2 };
+    let mut lamps = vec![world.add_lamp(Lamp::point(origin + Vec3::new(c.x, plan.height - 0.8, c.y), rgb(255, 222, 180), fill, size))?];
+    let mut spots: Vec<(Vec2, Vec2)> = Vec::new(); // wall point, inward normal
+    for door in &plan.doors {
+        let (a, _) = plan.edge(door.edge);
+        let (d, n) = plan.edge_frame(door.edge);
+        for side in [-1.0f32, 1.0] {
+            let at = door.at + side * (DOOR_W * 0.5 + 0.75);
+            if at > 0.4 && at < plan.edge_len(door.edge) - 0.4 {
+                spots.push((a + d * at, n));
             }
         }
     }
-    Ok(lamps)
+    if hall {
+        for e in 0..plan.floor.len() {
+            let (a, _) = plan.edge(e);
+            let (d, n) = plan.edge_frame(e);
+            for (r0, r1) in plan.free_runs(e, plan::CORNER) {
+                let count = ((r1 - r0) / 4.0).floor() as usize;
+                for k in 0..count {
+                    spots.push((a + d * (r0 + (r1 - r0) * (k as f32 + 0.5) / count as f32), n));
+                }
+            }
+        }
+    }
+    let height = (plan.height * 0.5).clamp(2.5, 3.1);
+    let mut places = Vec::new();
+    for (wall, n) in spots {
+        let p = origin + Vec3::new(wall.x, height, wall.y);
+        let nrm = Vec3::new(n.x, 0.0, n.y);
+        places.push(pose(p, nrm));
+        let bulb = p + nrm * 0.24 + Vec3::Y * 0.2;
+        lamps.push(world.add_lamp(Lamp::point(bulb, rgb(255, 212, 166), 1.4, 7.5))?);
+    }
+    let mut entities = Vec::new();
+    if !places.is_empty() {
+        let (brass, glow) = build::sconce()?;
+        for m in [brass, glow] {
+            let e = world.spawn_instanced(m);
+            world.set_instances(e, &places)?;
+            entities.push(e);
+        }
+    }
+    Ok((lamps, entities))
 }
 
 fn bounds(plan: &Plan) -> (Vec2, Vec2) {

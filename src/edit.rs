@@ -45,6 +45,20 @@ impl Default for Look {
     }
 }
 
+impl Look {
+    /// The look a room starts with: halls in pale limestone, galleries in
+    /// one of the deep gallery colours, chosen by the room's key so a room
+    /// keeps its colour and neighbours differ.
+    pub fn for_room(key: &str, hall: bool) -> Look {
+        if hall {
+            return Look { walls: "Limestone".into(), floor: "Cream marble".into(), ceiling: "White plaster".into() };
+        }
+        const WALLS: [&str; 4] = ["Oxblood plaster", "Gallery green", "Prussian blue", "Warm stucco"];
+        let h = key.bytes().fold(0x811c_9dc5u32, |h, b| (h ^ b as u32).wrapping_mul(0x0100_0193));
+        Look { walls: WALLS[(h % WALLS.len() as u32) as usize].into(), floor: "Cream marble".into(), ceiling: "White plaster".into() }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Shape {
     pub floor: Vec<Vec2>,
