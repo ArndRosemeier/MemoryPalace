@@ -2,6 +2,10 @@
 
 Newest first. Every push to main adds one entry: `python tools/bump_version.py "what it brings"`.
 
+## 0.110 (2026-12-13)
+
+- Looking closely at a picture or video is rock steady: the frame edges no longer flicker
+
 ## 0.109 (2026-12-13)
 
 - Pictures in big rooms are brighter: they carry a soft light of their own between the shared lamps

@@ -517,6 +517,7 @@ impl App {
             loader.wait_idle();
         }
         let (eye, yaw, pitch) = corridor.eye(frame.time);
+        world.set_taa(true);
         world.look_first_person(eye, yaw, pitch);
         let read = scan.progress.load(Ordering::Relaxed);
         let what = if scan.fresh { "Rescan, reading every file again" } else { "Reading your library" };
@@ -734,6 +735,12 @@ impl App {
         palace.tick_lights(world, frame.dt)?;
         let (yaw, pitch) = walker.view();
         let eye = walker.eye();
+        // Standing before a picture (the glide done) the view is still and
+        // every edge in it runs level or plumb, so TAA has nothing to smooth;
+        // its jitter only made hard edges (mat against the frame's lip,
+        // a video against its mat) flip between rows every frame (Arnd:
+        // "when closed in on a video, the painted video borders flicker").
+        world.set_taa(!walker.resting());
         world.look_first_person(eye, yaw, pitch);
 
         let focal_px = frame.height as f32 * 0.5 / (FOV.to_radians() * 0.5).tan();

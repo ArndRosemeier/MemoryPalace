@@ -56,6 +56,11 @@ impl Walker {
         self.focus.is_some()
     }
 
+    /// Standing before a picture, the glide to it finished.
+    pub fn resting(&self) -> bool {
+        self.focus.is_some_and(|f| f.t >= 1.0)
+    }
+
     /// Glide to stand before a picture (centre, facing normal, height) so it
     /// fills most of the view.
     pub fn look_at(&mut self, center: Vec3, normal: Vec3, h: f32, w: f32, fov_y_deg: f32, aspect: f32) {
