@@ -1092,6 +1092,7 @@ impl Palace {
                 continue;
             }
             let Some((node, i)) = self.find_picture(done.key) else { continue };
+            let glow = picture_glow(self.rooms[&node].pictures.len());
             let p = &mut self.rooms.get_mut(&node).expect("room").pictures[i];
             if p.asked == Some(done.tier) {
                 p.asked = None;
@@ -1101,7 +1102,7 @@ impl Palace {
                     let (w, h) = im.dimensions();
                     let mut mesh = build::picture_quad(p.w, p.h, rgb(255, 255, 255))?;
                     mesh.set_albedo_rgba(w, h, im.into_raw())?;
-                    mesh.set_surface_material(SurfaceMaterial { roughness: 0.55, ..SurfaceMaterial::default() });
+                    mesh.set_surface_material(SurfaceMaterial { roughness: 0.55, emission: glow, ..SurfaceMaterial::default() });
                     let e = world.place(mesh, pose(p.center, p.normal))?;
                     world.despawn(p.entity);
                     p.entity = e;
@@ -1425,6 +1426,22 @@ fn timing() -> bool {
 /// bouncing off floor and ceiling shimmered.
 pub const MAX_PICTURE_LAMPS: usize = 24;
 
+/// Self-light of the pictures in rooms past [`MAX_PICTURE_LAMPS`] (Arnd:
+/// "Give big rooms that have that light problem an ambient light so that
+/// pictures are bright enough."). The Engine adds `3 x emission x` the
+/// picture's own colour, an even light no shared cone can miss; it stays
+/// out of the bounce light, so it cannot shimmer.
+pub const BIG_ROOM_GLOW: f32 = 0.1;
+
+/// The self-light for pictures in a room holding `count` of them.
+pub fn picture_glow(count: usize) -> f32 {
+    if count > MAX_PICTURE_LAMPS {
+        BIG_ROOM_GLOW
+    } else {
+        0.0
+    }
+}
+
 /// The real lamps for pictures given as (centre, wall normal, width,
 /// height): one warm cone per picture while there are at most
 /// [`MAX_PICTURE_LAMPS`]; otherwise neighbouring pictures on a wall (both
@@ -1556,5 +1573,8 @@ mod rug_tests {
         assert!(lamps.len() <= MAX_PICTURE_LAMPS && lamps.len() >= MAX_PICTURE_LAMPS / 2, "{} lamps", lamps.len());
         // A small room keeps a lamp per picture.
         assert_eq!(picture_lamps(&pics[..12]).len(), 12);
+        // Only rooms past the cap get the pictures' own light.
+        assert!(super::picture_glow(pics.len()) > 0.0);
+        assert_eq!(super::picture_glow(12), 0.0);
     }
 }
