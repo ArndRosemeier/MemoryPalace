@@ -6,6 +6,20 @@
 
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU32, Ordering};
+
+/// The video volume as the sound thread reads it (f32 bits); set from
+/// [`Settings::video_volume`] every frame, so a turn of the dial is heard
+/// at once, also in a video already playing.
+static VIDEO_VOLUME: AtomicU32 = AtomicU32::new(0x3f80_0000); // 1.0
+
+pub fn set_video_volume(v: f32) {
+    VIDEO_VOLUME.store(v.to_bits(), Ordering::Relaxed);
+}
+
+pub fn video_volume() -> f32 {
+    f32::from_bits(VIDEO_VOLUME.load(Ordering::Relaxed))
+}
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -24,6 +38,8 @@ pub struct Settings {
     pub vsync: bool,
     /// Rendering quality: 0 low, 1 medium, 2 high.
     pub quality: u8,
+    /// Loudness of the videos' sound (0 silent .. 1.5, 1 as recorded).
+    pub video_volume: f32,
     /// Where the visitor stood when the app last closed (Arnd: "persist the
     /// last position where the user was"); the next start begins there.
     pub last: Option<Spot>,
@@ -42,7 +58,17 @@ pub struct Spot {
 
 impl Default for Settings {
     fn default() -> Settings {
-        Settings { folder: None, picture_lights: 1.0, room_lights: 1.0, walk_speed: 1.0, look_speed: 1.0, vsync: false, quality: 2, last: None }
+        Settings {
+            folder: None,
+            picture_lights: 1.0,
+            room_lights: 1.0,
+            walk_speed: 1.0,
+            look_speed: 1.0,
+            vsync: false,
+            quality: 2,
+            video_volume: 1.0,
+            last: None,
+        }
     }
 }
 
@@ -90,6 +116,7 @@ mod tests {
         std::fs::write(&path, r#"{ "folder": "/old" }"#).unwrap();
         let old = Settings::load_from(&path).unwrap();
         assert_eq!((old.folder, old.walk_speed, old.quality, old.last), (Some(PathBuf::from("/old")), 1.0, 2, None));
+        assert_eq!(old.video_volume, 1.0, "files from before the volume dial play at full");
         std::fs::write(&path, "{ not json").unwrap();
         assert!(Settings::load_from(&path).is_err());
         let _ = std::fs::remove_dir_all(dir);

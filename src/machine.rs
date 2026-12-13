@@ -25,11 +25,14 @@ const LEVER_Y: f32 = 1.72;
 const ARM: f32 = 0.56;
 const SWING: f32 = 35.0;
 const LEVER_X: [f32; 4] = [-1.05, -0.35, 0.35, 1.05];
-/// The lower row: switch, dial, gauge.
+/// The lower row: switch, quality dial, volume knob, gauge.
 const LOW_Y: f32 = 0.95;
-const SWITCH_X: f32 = -0.9;
-const DIAL_X: f32 = 0.0;
-const GAUGE_X: f32 = 0.9;
+const SWITCH_X: f32 = -1.1;
+const DIAL_X: f32 = -0.37;
+const VOLUME_X: f32 = 0.37;
+const GAUGE_X: f32 = 1.1;
+/// The volume knob's turn either side of up (degrees).
+const VOLUME_SWING: f32 = 135.0;
 /// Degrees between the dial's stops.
 const DIAL_STEP: f32 = 45.0;
 
@@ -41,6 +44,7 @@ pub enum Control {
     TurnSpeed,
     Vsync,
     Quality,
+    Volume,
 }
 
 impl Control {
@@ -54,6 +58,7 @@ impl Control {
             Control::TurnSpeed => "TURN SPEED",
             Control::Vsync => "VSYNC",
             Control::Quality => "QUALITY",
+            Control::Volume => "VIDEO SOUND",
         }
     }
 
@@ -64,6 +69,7 @@ impl Control {
             Control::RoomLights => (0.2, 2.0),
             Control::WalkSpeed => (0.5, 2.5),
             Control::TurnSpeed => (0.3, 2.5),
+            Control::Volume => (0.0, 1.5),
             _ => (0.0, 1.0),
         }
     }
@@ -76,6 +82,7 @@ impl Control {
             Control::TurnSpeed => s.look_speed,
             Control::Vsync => s.vsync as u8 as f32,
             Control::Quality => s.quality as f32,
+            Control::Volume => s.video_volume,
         }
     }
 
@@ -88,6 +95,7 @@ impl Control {
             Control::TurnSpeed => s.look_speed = v.clamp(lo, hi),
             Control::Vsync => s.vsync = v > 0.5,
             Control::Quality => s.quality = v.round().clamp(0.0, 2.0) as u8,
+            Control::Volume => s.video_volume = v.clamp(lo, hi),
         }
     }
 
@@ -121,6 +129,7 @@ pub struct Machine {
     levers: Vec<(Control, EntityId, f32)>,
     switch: (Option<EntityId>, f32),
     dial: (Option<EntityId>, f32),
+    volume: (Option<EntityId>, f32),
     needle: (Option<EntityId>, f32),
     hover: Option<Control>,
     dragging: Option<Control>,
@@ -169,6 +178,7 @@ impl Machine {
             levers: Vec::new(),
             switch: (None, 0.0),
             dial: (None, 0.0),
+            volume: (None, 0.0),
             needle: (None, 0.0),
             hover: None,
             dragging: None,
@@ -294,6 +304,7 @@ impl Machine {
         }
         self.face_picture(world, plate(Control::Vsync.name(), Mark::None), Vec2::new(SWITCH_X, 0.45), label, 0.03, brass())?;
         self.face_picture(world, plate(Control::Quality.name(), Mark::None), Vec2::new(DIAL_X, 0.45), label, 0.03, brass())?;
+        self.face_picture(world, plate(Control::Volume.name(), Mark::None), Vec2::new(VOLUME_X, 0.45), label, 0.03, brass())?;
         self.face_picture(world, plate("FRAMES", Mark::None), Vec2::new(GAUGE_X, 0.45), label, 0.03, brass())?;
         let small = Vec2::new(0.26, 0.039);
         for (k, word) in ["LOW", "MEDIUM", "HIGH"].iter().enumerate() {
@@ -351,6 +362,22 @@ impl Machine {
         world.set_name(e, "settings dial");
         self.fixed.push(e);
         self.dial = (Some(e), turn);
+        // The volume knob: a brass plate with a ticked scale round it
+        // (silent at the left, loud at the right); the knob turns.
+        let vp = Vec3::new(VOLUME_X, LOW_Y, FACE);
+        iron_parts.add(Shape::cylinder((VOLUME_X, LOW_Y, FACE + 0.015), Vec3::Z, 0.29, 0.03, 40, rgb(58, 52, 46)))?;
+        brass_parts.add(fan(vp + Vec3::Z * 0.035, 0.2, 0.27, -(VOLUME_SWING + 6.0), VOLUME_SWING + 6.0, gold))?;
+        for i in 0..=12 {
+            let a = VOLUME_SWING - 2.0 * VOLUME_SWING * i as f32 / 12.0;
+            let long = i % 4 == 0;
+            iron_parts.add(fan(vp + Vec3::Z * 0.04, if long { 0.205 } else { 0.225 }, 0.265, a - 1.2, a + 1.2, rgb(40, 30, 20)))?;
+        }
+        let knob = dial_knob()?;
+        let turn = VOLUME_SWING - 2.0 * VOLUME_SWING * Control::Volume.fraction(s);
+        let e = world.place(knob, self.pose(Vec3::new(VOLUME_X, LOW_Y, FACE + 0.045), turn, 0.0))?;
+        world.set_name(e, "settings volume");
+        self.fixed.push(e);
+        self.volume = (Some(e), turn);
         // The gauge: a brass case, an ivory face, a needle.
         brass_parts.add(Shape::cylinder((GAUGE_X, LOW_Y, FACE + 0.04), Vec3::Z, 0.2, 0.08, 36, gold))?;
         self.face_picture(
@@ -422,6 +449,7 @@ impl Machine {
         }
         take(slab(o, d, Vec3::new(SWITCH_X - 0.2, LOW_Y - 0.28, FACE), Vec3::new(SWITCH_X + 0.2, LOW_Y + 0.4, FACE + 0.5)), Control::Vsync);
         take(slab(o, d, Vec3::new(DIAL_X - 0.3, LOW_Y - 0.3, FACE), Vec3::new(DIAL_X + 0.3, LOW_Y + 0.42, FACE + 0.14)), Control::Quality);
+        take(slab(o, d, Vec3::new(VOLUME_X - 0.3, LOW_Y - 0.3, FACE), Vec3::new(VOLUME_X + 0.3, LOW_Y + 0.3, FACE + 0.14)), Control::Volume);
         best.map(|b| b.1)
     }
 
@@ -436,6 +464,7 @@ impl Machine {
                 format!("Vsync: {}\nClick to throw the switch", if s.vsync { "on (waits for the screen, no tearing)" } else { "off (as fast as it goes)" })
             }
             Control::Quality => format!("Quality: {}\nClick or turn the wheel", ["low", "medium", "high"][s.quality.min(2) as usize]),
+            Control::Volume => format!("Video sound: {}\nDrag sideways, or turn the wheel", pct(s.video_volume)),
         }
     }
 
@@ -509,6 +538,11 @@ impl Machine {
         self.switch.1 += (want - self.switch.1) * k;
         if let Some(e) = self.switch.0 {
             world.set_place(e, self.pose(Vec3::new(SWITCH_X, LOW_Y - 0.17, FACE + 0.09), 0.0, self.switch.1))?;
+        }
+        let want = VOLUME_SWING - 2.0 * VOLUME_SWING * Control::Volume.fraction(s);
+        self.volume.1 += (want - self.volume.1) * k;
+        if let Some(e) = self.volume.0 {
+            world.set_place(e, self.pose(Vec3::new(VOLUME_X, LOW_Y, FACE + 0.045), self.volume.1, 0.0))?;
         }
         let want = DIAL_STEP * (1.0 - s.quality as f32);
         self.dial.1 += (want - self.dial.1) * k;
@@ -635,7 +669,7 @@ mod tests {
     #[test]
     fn levers_keep_settings_in_range_and_fractions_span_the_scale() {
         let mut s = Settings::default();
-        for c in Control::LEVERS {
+        for c in Control::LEVERS.into_iter().chain([Control::Volume]) {
             c.set(&mut s, 99.0);
             assert!((c.fraction(&s) - 1.0).abs() < 1e-6, "{c:?}");
             c.set(&mut s, -99.0);

@@ -2,6 +2,10 @@
 
 Newest first. Every push to main adds one entry: `python tools/bump_version.py "what it brings"`.
 
+## 0.106 (2026-12-13)
+
+- A video sound knob on the settings machine in the entrance hall: turn it to make videos louder or softer, also while one plays
+
 ## 0.105 (2026-12-13)
 
 - Town names on the maps are twice as big, in a plain dark lettering on cream plaques, easy to read from across the hall

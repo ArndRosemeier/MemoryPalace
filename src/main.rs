@@ -755,6 +755,7 @@ impl App {
                 }
             }
         }
+        settings::set_video_volume(self.settings.video_volume);
         let levels = (self.settings.picture_lights, self.settings.room_lights);
         if palace.light_levels != levels {
             palace.set_light_levels(world, levels.0, levels.1)?;

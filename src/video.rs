@@ -82,8 +82,9 @@ impl engine::audio::LiveSound for Sound {
         // Never wait on the audio thread: a busy ring plays silence once.
         if let Ok(mut ring) = s.ring.try_lock() {
             let n = out.len().min(ring.len()) & !1;
+            let gain = crate::settings::video_volume();
             for (o, v) in out.iter_mut().zip(ring.drain(..n)) {
-                *o = v;
+                *o = v * gain;
             }
             s.played.fetch_add(n as u64 / 2, Ordering::Relaxed);
             if ring.is_empty() && s.sound_done.load(Ordering::Relaxed) {
