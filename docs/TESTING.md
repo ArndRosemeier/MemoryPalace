@@ -210,3 +210,15 @@ See the landing sections below.
 - `memory_palace --video-test <out folder> <video>...` (Windows): header, shell poster, the
   decoder's native and negotiated types, the first samples' buffers (raw `.yuv` dumps), the
   first frame and two seconds of the player, as PNGs and `report.txt` in the out folder.
+
+## Landing 13 (video on Arnd's PC), 2026-12-13
+
+- `--video-test` run on PyrionDesktop: 4 videos (2026 HEVC, 2018 HEVC with pitch 1472, an H.264
+  MP4), then all 13 of 2020-01. Round 1: one frame then nothing (clock bug), 8 junk lines.
+  Round 2 and 3: 48-61 frames in 2 s, 1080 rows, pictures right. Three 2020-01 clips are
+  black in Windows' own thumbnails too (dark footage, no sound track).
+- The garbage Arnd saw came after decoding: Engine BC7 texture rewritten with raw RGBA
+  (fixed in Engine 0.321). lavapipe has no BC7, so verify runs here cannot show it.
+- `PALACE_TOUR=1 PALACE_TIMING=1` (+ `ENGINE_CPU_TRACE=1`): steps into 16 rooms 2 s apart and
+  prints build times and long frames. Here: 10-30 ms per room, the Months hall 137 ms, the
+  furnished entrance hall 194 ms (furnishing).
