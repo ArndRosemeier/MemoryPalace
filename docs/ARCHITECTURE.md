@@ -23,6 +23,9 @@
 | Switch room lamps (only the current room has picture lights; under the Engine's 256) | `Palace::relight` (after `ensure_around` and `reshape`), `Palace::tick_lights` | `add_lamp` for rooms elsewhere |
 | A room's name in 3D | `Plan::title_spot` + `lettering::text_mesh`, placed by `palace::title` | screen title cards |
 | A door's name plate | `build::door_plate` at `build::plate_place` | floating `Label` text |
+| A video's facts (size as shown, turn, date, place) | `mov::read` | the `mp4` crate; 16:9 guesses |
+| A video's poster | `poster::grab` (Windows shell thumbnails) via `images::decode` | a decoder of our own |
+| Playing a video | `Palace::toggle_video` / `tick_video` / `stop_video`, `video::Player` (Media Foundation), frames by `World::update_texture_rgba` | respawning a picture mesh per frame |
 | Find z-fighting | `PALACE_ZFIGHT=1` (whole world, `build::tests::zfight_rule`) and `build::tests::room_parts_never_z_fight` | fixing flicker by eye |
 | Remember what the app needs at the next start (the last folder) | `settings::Settings` (`settings.json` in `index::cache_base()`) | a file in the media folder |
 | List folders to choose a library from | `browse::Browser` | `read_dir` elsewhere |

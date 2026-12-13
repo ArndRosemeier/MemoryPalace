@@ -64,6 +64,8 @@ pub struct Picture {
     shown: Option<Tier>,
     asked: Option<Tier>,
     failed: Option<String>,
+    /// A video's gilt play button (hidden while it plays).
+    button: Option<EntityId>,
 }
 
 pub struct Room {
@@ -151,14 +153,28 @@ pub struct Palace {
     side: Option<SideDoor>,
     /// The first tree node of the open map door's rooms (all after it are its).
     side_first: Option<usize>,
+    /// The video playing now (one at a time).
+    playing: Option<Playing>,
 }
 
-#[derive(Default, Clone, Copy, serde::Serialize)]
+/// A video on its wall: the player, the texture its frames go to, and
+/// its sound.
+struct Playing {
+    media: usize,
+    player: crate::video::Player,
+    texture: TextureId,
+    sound: Option<SoundId>,
+}
+
+#[derive(Default, Clone, serde::Serialize)]
 pub struct Stats {
     pub small: usize,
     pub large: usize,
     pub full: usize,
     pub failed: usize,
+    /// Videos without a poster, and why the first one has none.
+    pub no_poster: usize,
+    pub no_poster_why: Option<String>,
     pub swaps: usize,
 }
 
@@ -189,6 +205,7 @@ impl Palace {
             lamps_on: 0,
             side: None,
             side_first: None,
+            playing: None,
             props,
             lib,
             tree,
@@ -580,6 +597,11 @@ impl Palace {
             self.loader.cancel(p.media);
             world.despawn(p.entity);
         }
+        for p in &mut pictures {
+            if self.lib.media[p.media].kind == Kind::Video {
+                p.button = Some(play_button(world, p)?);
+            }
+        }
         let (fill, mut lamp_specs, sconces) = light(world, &plan, origin, pictures.is_empty())?;
         entities.extend(sconces);
         // The room's name in gilt letters high on a wall, lit from below.
@@ -780,17 +802,22 @@ impl Palace {
         let center = origin + hg.center;
         let entity = world.place(build::picture_quad(hg.w, hg.h, color)?, pose(center, hg.normal))?;
         world.set_name(entity, "picture");
-        if m.kind == Kind::Video {
-            world.set_label(entity, Label::new(format!("Video: {}", m.name())).size(12.0).color(rgb(220, 220, 230)))?;
-        }
-        Ok(Picture { media, center, normal: hg.normal, w: hg.w, h: hg.h, entity, shown: None, asked: None, failed: None })
+        Ok(Picture { media, center, normal: hg.normal, w: hg.w, h: hg.h, entity, shown: None, asked: None, failed: None, button: None })
     }
 
     /// Take a room down. With `keep_pictures` its pictures stay in the world
     /// (returned by media) to be moved into the rebuilt room.
     fn take_down(&mut self, world: &mut World, node: usize, keep_pictures: bool) -> HashMap<usize, Picture> {
         let mut kept = HashMap::new();
+        if self.playing.as_ref().is_some_and(|pl| self.rooms.get(&node).is_some_and(|r| r.pictures.iter().any(|p| p.media == pl.media))) {
+            self.stop_video(world);
+        }
         let Some(mut room) = self.rooms.remove(&node) else { return kept };
+        for p in &mut room.pictures {
+            if let Some(b) = p.button.take() {
+                world.despawn(b);
+            }
+        }
         for d in &room.doors {
             if let Some(p) = d.portal {
                 // The other side's opening is cleared below in `link_all`.
@@ -898,12 +925,15 @@ impl Palace {
         // What each picture should show.
         let mut wants: Vec<(usize, usize, Tier, f32)> = Vec::new(); // room, index, tier, priority
         let mut full_candidates: Vec<(f32, usize, usize)> = Vec::new();
+        let playing = self.playing();
         for (&node, room) in &self.rooms {
             let here = node == self.current;
             for (i, p) in room.pictures.iter().enumerate() {
-                if self.lib.media[p.media].kind == Kind::Video || p.failed.is_some() {
+                if p.failed.is_some() || playing == Some(p.media) {
                     continue;
                 }
+                // A video shows its poster (poster.rs), never more than Large.
+                let video = self.lib.media[p.media].kind == Kind::Video;
                 let to = eye - p.center;
                 let dist = to.length().max(0.05);
                 let facing = to.dot(p.normal) > 0.0;
@@ -911,7 +941,7 @@ impl Palace {
                 let tier = if !here || !facing || px < 170.0 { Tier::Small } else { Tier::Large };
                 // Full size once it fills most of the screen's height (a
                 // close look fills 86% of it: at 720 lines that is 619 px).
-                if here && facing && px > 650f32.min(focal_px * 0.9) {
+                if here && !video && facing && px > 650f32.min(focal_px * 0.9) {
                     full_candidates.push((dist, node, i));
                 }
                 let priority = if here { dist } else { 1000.0 + dist };
@@ -966,6 +996,10 @@ impl Palace {
                 keep.push(done);
                 continue;
             }
+            // A playing video keeps its frames; its poster comes back later.
+            if playing == Some(done.key) {
+                continue;
+            }
             let Some((node, i)) = self.find_picture(done.key) else { continue };
             let p = &mut self.rooms.get_mut(&node).expect("room").pictures[i];
             if p.asked == Some(done.tier) {
@@ -983,10 +1017,16 @@ impl Palace {
                     p.shown = Some(done.tier);
                     swaps += 1;
                 }
+                Err(err) if self.lib.media[p.media].kind == Kind::Video => {
+                    // No poster: the dark screen and its play mark stay,
+                    // and the HUD counts it (never silent).
+                    p.failed = Some(err);
+                }
                 Err(err) => {
-                    // Visible, never silent: a dark red frame that says why.
+                    // Visible, never silent: a dark red frame that says why,
+                    // the reason on the frame itself, read from close by.
                     let e = world.place(build::picture_quad(p.w, p.h, rgb(90, 24, 24))?, pose(p.center, p.normal))?;
-                    world.set_label(e, Label::new(format!("Cannot show: {err}")).size(12.0).color(rgb(255, 200, 200)))?;
+                    world.set_label(e, Label::new(format!("Cannot show: {err}")).size(12.0).color(rgb(255, 200, 200)).above(0.0).max_distance(6.0))?;
                     world.despawn(p.entity);
                     p.entity = e;
                     p.failed = Some(err);
@@ -996,6 +1036,97 @@ impl Palace {
         self.ready = keep;
         self.stats = Stats { swaps: self.stats.swaps + swaps, ..self.count() };
         Ok(())
+    }
+
+    /// Play the video at `i` in the current room; on the one playing, a
+    /// click pauses it or goes on.
+    pub fn toggle_video(&mut self, world: &mut World, i: usize) -> EngineResult<()> {
+        let Some(media) = self.rooms.get(&self.current).and_then(|r| r.pictures.get(i)).map(|p| p.media) else { return Ok(()) };
+        if self.lib.media[media].kind != Kind::Video {
+            return Ok(());
+        }
+        if let Some(pl) = self.playing.as_mut().filter(|pl| pl.media == media) {
+            let pause = !pl.player.paused();
+            pl.player.set_paused(pause);
+            // The button shows while it is paused.
+            let p = &mut self.rooms.get_mut(&self.current).expect("current room").pictures[i];
+            match (pause, p.button.take()) {
+                (true, None) => p.button = Some(play_button(world, p)?),
+                (true, b) => p.button = b,
+                (false, Some(b)) => world.despawn(b),
+                (false, None) => {}
+            }
+            return Ok(());
+        }
+        self.stop_video(world);
+        let m = &self.lib.media[media];
+        let path = self.lib.path(m);
+        let turn = crate::mov::read(&path).map(|v| v.turn).unwrap_or(0);
+        let (player, sound) = match crate::video::Player::open(&path, turn) {
+            Ok(x) => x,
+            Err(e) => {
+                // Never silent: the HUD says why.
+                self.notice = Some(format!("{} cannot play: {e}", m.name()));
+                return Ok(());
+            }
+        };
+        let texture = world.create_texture_rgba(player.width, player.height, [0u8, 0, 0, 255].repeat((player.width * player.height) as usize))?;
+        let p = &mut self.rooms.get_mut(&self.current).expect("current room").pictures[i];
+        // A white screen, so the frames show in their own colours.
+        let mut screen = build::picture_quad(p.w, p.h, rgb(255, 255, 255))?;
+        screen.set_surface_material(SurfaceMaterial { roughness: 0.4, ..SurfaceMaterial::default() });
+        let e = world.place(screen, pose(p.center, p.normal))?;
+        world.set_name(e, "video");
+        world.set_entity_texture(e, texture)?;
+        world.despawn(p.entity);
+        p.entity = e;
+        if let Some(b) = p.button.take() {
+            world.despawn(b);
+        }
+        let sound = sound.map(|s| world.play_live(s, PlaySound::following(e)));
+        self.playing = Some(Playing { media, player, texture, sound });
+        Ok(())
+    }
+
+    /// The video playing (media index), if one is.
+    pub fn playing(&self) -> Option<usize> {
+        self.playing.as_ref().map(|pl| pl.media)
+    }
+
+    /// Next frame of the playing video; at its end it stops.
+    pub fn tick_video(&mut self, world: &mut World, dt: f32) -> EngineResult<()> {
+        let Some(pl) = self.playing.as_mut() else { return Ok(()) };
+        if let Some(rgba) = pl.player.tick(dt) {
+            world.update_texture_rgba(pl.texture, rgba)?;
+        }
+        if pl.player.ended() {
+            if let Some(e) = pl.player.error.clone() {
+                self.notice = Some(format!("The video stopped: {e}"));
+            }
+            self.stop_video(world);
+        }
+        Ok(())
+    }
+
+    /// Stop the playing video; its poster and play button come back.
+    pub fn stop_video(&mut self, world: &mut World) {
+        let Some(pl) = self.playing.take() else { return };
+        if let Some(s) = pl.sound {
+            world.stop_sound(s, 0.15);
+        }
+        let _ = world.remove_texture(pl.texture);
+        let Some((node, i)) = self.find_picture(pl.media) else { return };
+        let p = &mut self.rooms.get_mut(&node).expect("room").pictures[i];
+        if let Ok(e) = build::picture_quad(p.w, p.h, rgb(24, 22, 26)).and_then(|m| world.place(m, pose(p.center, p.normal))) {
+            world.set_name(e, "picture");
+            world.despawn(p.entity);
+            p.entity = e;
+        }
+        p.shown = None;
+        p.asked = None;
+        if p.button.is_none() {
+            p.button = play_button(world, p).ok();
+        }
     }
 
     fn find_picture(&self, media: usize) -> Option<(usize, usize)> {
@@ -1012,8 +1143,13 @@ impl Palace {
                     Some(Tier::Full) => s.full += 1,
                     None => {}
                 }
-                if p.failed.is_some() {
-                    s.failed += 1;
+                match &p.failed {
+                    Some(why) if self.lib.media[p.media].kind == Kind::Video => {
+                        s.no_poster += 1;
+                        s.no_poster_why.get_or_insert_with(|| why.clone());
+                    }
+                    Some(_) => s.failed += 1,
+                    None => {}
                 }
             }
         }
@@ -1068,6 +1204,14 @@ impl Palace {
 
 pub fn yaw_of(n: Vec3) -> f32 {
     n.x.atan2(n.z).to_degrees()
+}
+
+/// A video's play button, on its screen.
+fn play_button(world: &mut World, p: &Picture) -> EngineResult<EntityId> {
+    let r = (p.w.min(p.h) * 0.14).clamp(0.05, 0.16);
+    let e = world.place(build::play_button(r)?, pose(p.center, p.normal))?;
+    world.set_name(e, "play button");
+    Ok(e)
 }
 
 fn pose(center: Vec3, normal: Vec3) -> Place {

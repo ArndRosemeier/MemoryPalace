@@ -25,6 +25,11 @@ ttf-parser = "0.25"
 lyon_tessellation = "1"
 tiny-skia = "0.11"
 
+# Video posters and playback on Windows: the shell's thumbnails and Media
+# Foundation (poster.rs, video.rs), the codecs Windows already has.
+[target.'cfg(windows)'.dependencies]
+windows = { version = "0.58", features = ["Win32_Foundation", "Win32_Graphics_Gdi", "Win32_Media_MediaFoundation", "Win32_System_Com", "Win32_UI_Shell", "Win32_UI_Shell_Common"] }
+
 [profile.dev]
 opt-level = 1
 

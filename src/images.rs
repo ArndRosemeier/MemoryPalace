@@ -49,7 +49,8 @@ pub fn decode(path: &Path, kind: Kind) -> Result<RgbaImage, String> {
             }
             Ok(im.to_rgba8())
         }
-        Kind::Video => Err("videos are not decoded yet (milestone 4)".into()),
+        // A video's poster: the frame the system's file browser shows.
+        Kind::Video => crate::poster::grab(path, TIERS[1]),
     }
 }
 
