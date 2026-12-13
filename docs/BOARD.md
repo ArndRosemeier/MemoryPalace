@@ -4,6 +4,7 @@ One screen, overwritten in place.
 
 ## Now
 
+- 2026-12-13: a download website (`site/`, static files for Arnd's server, `site/UPLOAD.md`) and a Windows installer (Inno Setup, `installer/palace.iss`) built by CI on every push to main and published as a GitHub release; the site's buttons point at the newest release (ledger 68). Next: Arnd uploads the site; code signing later.
 - 2026-12-13: real picture lamps capped at 24 per room, shared by neighbouring pictures on a
   wall (ledger 62), and Engine 0.323 steadies the bounce light: against the floor/ceiling
   flicker in big rooms. Next: re-measure flicker and the room-entry stall on Arnd's PC.
@@ -33,8 +34,8 @@ One screen, overwritten in place.
 - Looks against `/mnt/project-files/palace/refs/repaint/m1-*.webp` (repaints of blank
   verify shots). Still open: cracked, stained plaster (walls read too clean), plants and urns
   (AssetGenerator), dust motes in rooms, finer marble veins, a fade or glow as you pass a door.
-- CI: the Engine is a private git dependency, so a CI job needs a token with read
-  access to it before fmt/clippy/tests can run on GitHub.
+- CI runs only the Windows installer build (`.github/workflows/windows-installer.yml`);
+  fmt/clippy/tests on GitHub are still to come (the Engine is public now, no token needed).
 - M3 rooms from queries (and creating rooms in the world), video seeking and a progress bar, M5 polish.
 - Editing follow-ups: snap corners to right angles, move doors along walls, finishes
   from AssetGenerator (panelling, damask).

@@ -1,0 +1,118 @@
+name: windows-installer
+
+# Every push to main builds the Windows installer and publishes it as a
+# GitHub release (v0.105, ...). The website's download button points at
+#   https://github.com/ArndRosemeier/MemoryPalace/releases/latest/download/MemoryPalace-Setup.exe
+# so it always gives the newest version without uploading the site again.
+on:
+  push:
+    branches: [main]
+    paths-ignore: ["site/**", "docs/**"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: windows-installer
+  cancel-in-progress: true
+
+jobs:
+  installer:
+    runs-on: windows-latest
+    timeout-minutes: 90
+    env:
+      # No vcruntime140.dll needed on the visitor's PC.
+      RUSTFLAGS: -C target-feature=+crt-static
+      CARGO_NET_GIT_FETCH_WITH_CLI: "true"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Version from CHANGELOG.md
+        id: ver
+        shell: pwsh
+        run: |
+          $head = Select-String -Path CHANGELOG.md -Pattern '^## (\S+)' | Select-Object -First 1
+          $v = $head.Matches[0].Groups[1].Value
+          "version=$v" >> $env:GITHUB_OUTPUT
+          # The newest entry's notes, for the release page.
+          $lines = Get-Content CHANGELOG.md; $out = @(); $on = $false
+          foreach ($l in $lines) {
+            if ($l -match '^## ') { if ($on) { break } else { $on = $true; continue } }
+            if ($on) { $out += $l }
+          }
+          ($out -join "`n").Trim() | Set-Content -Encoding utf8 notes.md
+          Write-Host "version $v"
+
+      - name: Build (release, windowed)
+        run: cargo build --release --features windowed --locked
+
+      - name: DirectX shader compiler (for PCs without Vulkan)
+        shell: pwsh
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          $r = Invoke-RestMethod https://api.github.com/repos/microsoft/DirectXShaderCompiler/releases/latest -Headers @{ Authorization = "Bearer $env:GH_TOKEN" }
+          $a = $r.assets | Where-Object { $_.name -match '^dxc_.*\.zip$' } | Select-Object -First 1
+          Write-Host "DXC $($r.tag_name): $($a.name)"
+          Invoke-WebRequest $a.browser_download_url -OutFile dxc.zip
+          Expand-Archive dxc.zip -DestinationPath dxc
+          New-Item -ItemType Directory -Force stage | Out-Null
+          Copy-Item target/release/memory_palace.exe stage/
+          Copy-Item dxc/bin/x64/dxcompiler.dll, dxc/bin/x64/dxil.dll stage/
+
+      - name: Inno Setup
+        shell: pwsh
+        run: |
+          if (-not (Get-Command iscc -ErrorAction SilentlyContinue) -and -not (Test-Path "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe")) {
+            choco install innosetup -y --no-progress
+          }
+          $iscc = (Get-Command iscc -ErrorAction SilentlyContinue).Source
+          if (-not $iscc) { $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" }
+          & $iscc "/DAppVersion=${{ steps.ver.outputs.version }}" "/DSrc=$PWD\stage" installer\palace.iss
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Copy-Item "target/installer/MemoryPalace-Setup-${{ steps.ver.outputs.version }}.exe" target/installer/MemoryPalace-Setup.exe
+          Get-ChildItem target/installer | Format-Table Name, Length
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: MemoryPalace-Setup-${{ steps.ver.outputs.version }}
+          path: target/installer/MemoryPalace-Setup-${{ steps.ver.outputs.version }}.exe
+
+      - name: Install it silently and check the files
+        shell: pwsh
+        run: |
+          $p = Start-Process target/installer/MemoryPalace-Setup.exe -ArgumentList '/VERYSILENT','/CURRENTUSER','/SUPPRESSMSGBOXES','/NORESTART' -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw "setup exit code $($p.ExitCode)" }
+          $app = "$env:LOCALAPPDATA\Programs\Memory Palace"
+          foreach ($f in 'memory_palace.exe','dxcompiler.dll','dxil.dll','LICENSE.txt','unins000.exe') {
+            if (-not (Test-Path "$app\$f")) { throw "missing after install: $f" }
+          }
+          Write-Host "installed into $app"
+
+      - name: Publish the release
+        shell: pwsh
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          $v = "${{ steps.ver.outputs.version }}"
+          $files = "target/installer/MemoryPalace-Setup-$v.exe", "target/installer/MemoryPalace-Setup.exe"
+          gh release view "v$v" *> $null
+          if ($LASTEXITCODE -eq 0) {
+            gh release upload "v$v" @files --clobber
+          } else {
+            gh release create "v$v" @files --title "Memory Palace $v" --notes-file notes.md --target $env:GITHUB_SHA --latest
+          }
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Start the installed program (120 frames, software GPU)
+        continue-on-error: true
+        shell: pwsh
+        run: |
+          $out = "$PWD\smoke"; New-Item -ItemType Directory -Force $out | Out-Null
+          $env:ENGINE_VERIFY = $out; $env:ENGINE_VERIFY_FRAMES = "120"
+          $env:PALACE_CACHE = "$PWD\smoke-cache"
+          $p = Start-Process "$env:LOCALAPPDATA\Programs\Memory Palace\memory_palace.exe" -PassThru
+          if (-not $p.WaitForExit(900000)) { $p.Kill(); throw "still running after 15 minutes" }
+          Get-Content "$out\report.json" -ErrorAction SilentlyContinue | Select-Object -First 60
+          if ($p.ExitCode -ne 0) { throw "exit code $($p.ExitCode)" }

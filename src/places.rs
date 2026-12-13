@@ -24,11 +24,12 @@ pub struct Places {
 /// How far a picture may be from a town to be named after it.
 const NEAR_KM: f32 = 60.0;
 
+static PLACES_BIN: &[u8] = include_bytes!("../assets/map/places.bin");
+
 impl Places {
     pub fn load() -> EngineResult<Places> {
-        let path = "assets/map/places.bin";
-        let bytes = std::fs::read(path).map_err(|e| EngineError::InvalidValue(format!("{path}: {e}")))?;
-        Places::parse(&bytes).ok_or_else(|| EngineError::InvalidValue(format!("{path}: not a PPLC1 place list")))
+        // Built in, like the maps, so the installed program needs no files beside it.
+        Places::parse(PLACES_BIN).ok_or_else(|| EngineError::InvalidValue("assets/map/places.bin: not a PPLC1 place list".into()))
     }
 
     fn parse(b: &[u8]) -> Option<Places> {

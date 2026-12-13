@@ -1,0 +1,20 @@
+Memory Palace is free and open source (MIT licence, LICENSE.txt).
+Source: https://github.com/ArndRosemeier/MemoryPalace
+
+It includes:
+
+- The Engine (https://github.com/ArndRosemeier/Engine), MIT, and the Rust
+  crates it and the palace are built from (each under its own licence, MIT
+  or Apache-2.0 for most; the list is in Cargo.lock in the source).
+- Fonts: Alegreya Sans, Cinzel, IM Fell English, SIL Open Font License
+  (licenses\OFL-*.txt).
+- Maps and town names: Natural Earth (public domain), naturalearthdata.com.
+- SQLite (public domain), bundled through rusqlite.
+- Microsoft DirectX Shader Compiler (dxcompiler.dll, dxil.dll),
+  https://github.com/microsoft/DirectXShaderCompiler, under the
+  University of Illinois/NCSA Open Source License; dxil.dll under
+  Microsoft's redistribution terms shipped with the release.
+
+Videos play through Windows Media Foundation, part of Windows. iPhone
+videos (HEVC/H.265) need Microsoft's "HEVC Video Extensions" from the
+Microsoft Store.

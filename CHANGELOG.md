@@ -2,9 +2,13 @@
 
 Newest first. Every push to main adds one entry: `python tools/bump_version.py "what it brings"`.
 
-## 0.107 (2026-12-13)
+## 0.108 (2026-12-13)
 
 - Pins on the wall map where your pictures were taken: bigger for more pictures, one pin splits into several as you zoom in; hover for the count, click to lay them on the floor
+
+## 0.107 (2026-12-13)
+
+- A Windows installer: every update is built on GitHub and published as a download (MemoryPalace-Setup.exe), installs without an administrator, with a Start menu entry and no console window
 
 ## 0.106 (2026-12-13)
 

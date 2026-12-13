@@ -7,6 +7,10 @@
 //! while the folder is read; later visits open at once from the index
 //! (`index.rs`) and look for changes in the background.
 
+// The installed program (feature `windowed`, built by CI for the installer)
+// opens no console window beside its own; `cargo run` keeps the console.
+#![cfg_attr(all(windows, feature = "windowed"), windows_subsystem = "windows")]
+
 use crate::library::Kind;
 mod browse;
 mod build;
@@ -210,7 +214,23 @@ fn view_from_env() -> EngineResult<Option<View>> {
     }
 }
 
+/// The installer puts Microsoft's DXC shader compiler (`dxcompiler.dll`,
+/// `dxil.dll`) beside the exe: on a PC where DirectX 12 is the only way to
+/// draw (no Vulkan driver), the Engine needs it. Point the Engine at it unless
+/// the visitor chose a folder of their own.
+fn use_bundled_dxc() {
+    if std::env::var_os("ENGINE_DXC_DIR").is_some() {
+        return;
+    }
+    let Some(dir) = std::env::current_exe().ok().and_then(|e| e.parent().map(PathBuf::from)) else { return };
+    if dir.join("dxcompiler.dll").is_file() && dir.join("dxil.dll").is_file() {
+        // Before any thread starts: nothing else reads the environment yet.
+        std::env::set_var("ENGINE_DXC_DIR", dir);
+    }
+}
+
 fn main() -> EngineResult<()> {
+    use_bundled_dxc();
     let args: Vec<String> = std::env::args().collect();
     if args.get(1).map(String::as_str) == Some("--video-test") {
         return videotest::run(&args[2..]).map_err(EngineError::InvalidValue);
