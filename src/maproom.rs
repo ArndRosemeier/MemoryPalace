@@ -238,11 +238,6 @@ impl MapRoom {
                 let room = &palace.rooms[&n];
                 self.wall = WallMap::raise(world, self.map.clone(), &room.plan, room.origin)?;
                 if let Some(w) = &mut self.wall {
-                    // PALACE_WALL_ZOOM=lon,lat,times (verify runs): the wall map zoomed there.
-                    let z: Vec<f64> = std::env::var("PALACE_WALL_ZOOM").unwrap_or_default().split(',').filter_map(|x| x.trim().parse().ok()).collect();
-                    if let [lon, lat, times] = z[..] {
-                        w.zoom_on(geo::project(lat, lon), times);
-                    }
                     w.mark(world, self.area)?;
                 }
             }
@@ -253,6 +248,14 @@ impl MapRoom {
 
         if let Some(w) = &mut self.wall {
             w.frame(world, feet + Vec3::Y * 1.6, frame.dt)?;
+            // PALACE_WALL_ZOOM=lon,lat,times (verify runs): the wall map zoomed there at 3 s.
+            if frame.time > 3.0 && frame.time - frame.dt <= 3.0 {
+                let z: Vec<f64> = std::env::var("PALACE_WALL_ZOOM").unwrap_or_default().split(',').filter_map(|x| x.trim().parse().ok()).collect();
+                if let [lon, lat, times] = z[..] {
+                    w.zoom_on(geo::project(lat, lon), times);
+                    w.mark(world, self.area)?;
+                }
+            }
             world.report("wall_map_zoom", format!("{:.1}", w.zoom()));
         }
         // Click and drag on the wall map marks an area; on release it is

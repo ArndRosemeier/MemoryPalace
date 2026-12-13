@@ -129,3 +129,68 @@ pub fn home_button(ctx: &egui::Context) -> bool {
     });
     clicked
 }
+
+/// The small brass plate under the home medallion: the version, and a
+/// click opens "What's new" (Arnd). Returns true when it is clicked.
+pub fn whats_new_button(ctx: &egui::Context) -> bool {
+    let screen = ctx.screen_rect();
+    let size = egui::vec2(58.0, 20.0);
+    // Centred under the home medallion (radius 25, 22 px from the corner).
+    let centre = Pos2::new(screen.right() - 22.0 - 25.0, screen.top() + 22.0 + 50.0 + 8.0 + size.y * 0.5);
+    let rect = egui::Rect::from_center_size(centre, size);
+    let mut clicked = false;
+    egui::Area::new(egui::Id::new("whats new button")).order(egui::Order::Foreground).fixed_pos(rect.min).show(ctx, |ui| {
+        let (rect, response) = ui.allocate_exact_size(size, egui::Sense::click());
+        let response = response.on_hover_text("What's new");
+        clicked = response.clicked();
+        let lift = if response.hovered() { 1.12 } else { 1.0 };
+        let tone =
+            |r: u8, g: u8, b: u8| Color32::from_rgb((r as f32 * lift).min(255.0) as u8, (g as f32 * lift).min(255.0) as u8, (b as f32 * lift).min(255.0) as u8);
+        let p = ui.painter();
+        p.rect_filled(rect.translate(egui::vec2(1.0, 2.0)), 5.0, Color32::from_black_alpha(100));
+        p.rect_filled(rect, 5.0, tone(70, 46, 20));
+        p.rect_filled(rect.shrink(2.0), 4.0, tone(186, 142, 64));
+        p.rect_stroke(rect.shrink(3.5), 3.0, egui::Stroke::new(1.0_f32, tone(110, 78, 32)), egui::StrokeKind::Inside);
+        p.text(rect.center(), Align2::CENTER_CENTER, crate::version::current(), FontId::proportional(13.0), tone(58, 36, 14));
+    });
+    clicked
+}
+
+/// The "What's new" window: every version's notes, newest first, until
+/// it is closed (its button, the button under the medallion again, Escape).
+pub fn whats_new(ctx: &egui::Context, open: &mut bool) {
+    if !*open {
+        return;
+    }
+    if ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
+        *open = false;
+        return;
+    }
+    let gold = Color32::from_rgb(240, 214, 160);
+    let ink = Color32::from_rgb(232, 222, 204);
+    egui::Window::new(egui::RichText::new("What's new").color(gold).size(18.0))
+        .id(egui::Id::new("whats new"))
+        .collapsible(false)
+        .resizable(true)
+        .default_size(egui::vec2(460.0, 420.0))
+        .anchor(Align2::RIGHT_TOP, egui::vec2(-90.0, 22.0))
+        .open(open)
+        .frame(
+            egui::Frame::new()
+                .fill(Color32::from_rgba_unmultiplied(28, 20, 12, 242))
+                .stroke(egui::Stroke::new(1.5_f32, Color32::from_rgb(196, 152, 72)))
+                .corner_radius(6.0)
+                .inner_margin(egui::Margin::same(14)),
+        )
+        .show(ctx, |ui| {
+            egui::ScrollArea::vertical().show(ui, |ui| {
+                for e in crate::version::entries() {
+                    ui.label(egui::RichText::new(format!("{}   {}", e.version, e.date)).color(gold).size(16.0).strong());
+                    for n in &e.notes {
+                        ui.label(egui::RichText::new(format!("•  {n}")).color(ink).size(14.0));
+                    }
+                    ui.add_space(10.0);
+                }
+            });
+        });
+}

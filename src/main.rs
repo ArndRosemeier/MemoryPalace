@@ -32,6 +32,7 @@ mod places;
 mod plan;
 mod poster;
 mod settings;
+mod version;
 mod video;
 mod videotest;
 mod walker;
@@ -146,6 +147,8 @@ struct App {
     hints: hud::Hints,
     /// The home medallion was pressed: back to the entrance hall at full black.
     going_home: bool,
+    /// The "What's new" window is open.
+    whats_new: bool,
     /// Seconds since the visitor's place was last looked at for saving.
     spot_clock: f32,
     /// PALACE_TOUR=1: step into a new room every 2 s (rooms in tree order,
@@ -162,6 +165,8 @@ struct App {
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum View {
     Hall,
+    /// The hall with the "What's new" window open.
+    News,
     /// In front of the settings machine (PALACE_MACHINE_BACK metres, default 3.4).
     Machine,
     /// The entrance hall from one corner across to the other, the ceiling in view.
@@ -198,8 +203,9 @@ fn view_from_env() -> EngineResult<Option<View>> {
         Some("map") => Ok(Some(View::Map)),
         Some("back") => Ok(Some(View::Back)),
         Some("machine") => Ok(Some(View::Machine)),
+        Some("news") => Ok(Some(View::News)),
         Some(other) => Err(EngineError::InvalidValue(format!(
-            "PALACE_VIEW={other:?}: use hall, machine, hallwide, gallery, video, back, closeup, edit, title, door or map"
+            "PALACE_VIEW={other:?}: use hall, news, machine, hallwide, gallery, video, back, closeup, edit, title, door or map"
         ))),
     }
 }
@@ -243,6 +249,7 @@ fn main() -> EngineResult<()> {
         hints: hud::Hints::default(),
         zfight: engine::env::flag("PALACE_ZFIGHT", false).then_some(false),
         going_home: false,
+        whats_new: false,
         spot_clock: 0.0,
         tour: engine::env::flag("PALACE_TOUR", false).then_some((0.0, 0)),
     };
@@ -689,6 +696,16 @@ impl App {
                 self.fade = Some(Fade { t: 0.0, swapped: false });
             }
         }
+        // The version under the medallion; a click shows what's new.
+        if matches!(self.view, None | Some(View::Back) | Some(View::News)) && demo.is_none() {
+            if hud::whats_new_button(frame.ui.ctx()) {
+                self.whats_new = !self.whats_new;
+            }
+            if self.view == Some(View::News) {
+                self.whats_new = true;
+            }
+            hud::whats_new(frame.ui.ctx(), &mut self.whats_new);
+        }
         self.spot_clock += frame.dt;
         if self.spot_clock >= 1.0 && self.fade.is_none() {
             self.spot_clock = 0.0;
@@ -899,7 +916,7 @@ fn start_pose_in(palace: &Palace, node: usize) -> Walker {
 
 /// Put the visitor at the pose of a fixed view (see [`View`]).
 fn stage_view(world: &mut World, frame: &Frame, palace: &mut Palace, walker: &mut Walker, editor: &mut editor::Editor, view: View) -> EngineResult<()> {
-    if view == View::Hall {
+    if view == View::Hall || view == View::News {
         *walker = start_pose(palace);
         walker.turn(32.0, 5.0);
         return Ok(());
