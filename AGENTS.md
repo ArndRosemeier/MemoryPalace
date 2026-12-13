@@ -27,3 +27,8 @@ durable docs below are amended in the same commit as the change they record.
 - Fast tests finish in 100 ms or less each; CI tests within 2 minutes. Slow
   suites (verify runs) only when Arnd starts or approves them.
 - Release builds for anything that renders.
+- Every push to main raises the version by 0.001 with a note for "What's new"
+  (Arnd, 2026-12-13: "starting with 0.100 and increasing by 0.001 each merge"):
+  `python tools/bump_version.py "what it brings"`, which edits `CHANGELOG.md`
+  and `Cargo.toml` (the app reads the changelog at build time, `src/version.rs`).
+  After merging another push, `python tools/bump_version.py --renumber`.

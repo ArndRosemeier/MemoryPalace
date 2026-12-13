@@ -1,0 +1,14 @@
+# What's new
+
+Newest first. Every push to main adds one entry: `python tools/bump_version.py "what it brings"`.
+
+## 0.100 (2026-12-13)
+
+- Version numbers start here, 0.100, one step up with every update; this list is behind the small button under the home medallion.
+- The wall map in the Places hall zooms with the mouse wheel round the pointer; the marked area is a gilt outline only, so the map under it shows.
+- A settings machine in the entrance hall: levers for picture lights, room lights, walk speed and turn speed; a knife switch for vsync; a quality dial; a frames gauge. Saved with the last folder.
+- The console and its door emblems no longer turn up in a gallery built where the entrance hall stood.
+- The Places hall stays lit when you come back from behind an obelisk door.
+- Places: a world map on the wall; drag out an area and it is laid on the floor with doors for its pictures.
+- Months: one hall with a door for every year (up to 50), then a door for every month.
+- Rescan: pulling the lever on the open folder asks, then rebuilds the index from scratch and walks you through the tunnel.
