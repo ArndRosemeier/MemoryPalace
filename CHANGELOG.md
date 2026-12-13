@@ -2,9 +2,13 @@
 
 Newest first. Every push to main adds one entry: `python tools/bump_version.py "what it brings"`.
 
-## 0.103 (2026-12-13)
+## 0.104 (2026-12-13)
 
 - start.bat always updates to the newest version, even when a test build left a changed file in the folder
+
+## 0.103 (2026-12-13)
+
+- A new version no longer leaves Cargo.lock behind, so start.bat's update is not blocked by a local change after a build
 
 ## 0.102 (2026-12-13)
 
