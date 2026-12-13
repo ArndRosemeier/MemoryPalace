@@ -54,6 +54,9 @@ struct Scan {
     progress: Arc<AtomicUsize>,
     found: Arc<Mutex<Vec<Media>>>,
     result: Arc<Mutex<Option<Result<Library, String>>>>,
+    /// A rescan: a new index, every file read again.
+    fresh: bool,
+    started: std::time::Instant,
 }
 
 impl Scan {
@@ -70,7 +73,7 @@ impl Scan {
             *r.lock().expect("scan result lock") = Some(out);
         })
         .map_err(|e| EngineError::InvalidValue(format!("cannot start the library scan: {e}")))?;
-        Ok(Scan { progress, found, result })
+        Ok(Scan { progress, found, result, fresh, started: std::time::Instant::now() })
     }
 
     fn take(&self) -> Option<Result<Library, String>> {
@@ -115,6 +118,8 @@ struct App {
     notice: Option<String>,
     /// The folder being opened is to be rescanned (new index, corridor).
     opening_fresh: bool,
+    /// What the last rescan did, and seconds left to show it.
+    rescan_report: Option<(String, f32)>,
     demo: bool,
     /// The first scan's library, held during the fade into the palace.
     pending_first: Option<Library>,
@@ -193,6 +198,7 @@ fn main() -> EngineResult<()> {
         fade: None,
         notice: settings_problem.or(root_problem),
         opening_fresh: false,
+        rescan_report: None,
         demo,
         pending_first: None,
         props: std::rc::Rc::new(palace::Props::load()?),
@@ -364,7 +370,8 @@ impl App {
         let (eye, yaw, pitch) = corridor.eye(frame.time);
         world.look_first_person(eye, yaw, pitch);
         let read = scan.progress.load(Ordering::Relaxed);
-        frame.ui.text_styled(Anchor::Bottom, format!("Reading your library: {read} files, {} pictures so far", found.len()), 18.0, rgb(240, 226, 200));
+        let what = if scan.fresh { "Rescan, reading every file again" } else { "Reading your library" };
+        frame.ui.text_styled(Anchor::Bottom, format!("{what}: {read} files, {} pictures so far", found.len()), 18.0, rgb(240, 226, 200));
         if let Some(root) = &self.root {
             frame.ui.text_styled(Anchor::Bottom, root.display().to_string(), 14.0, rgb(170, 160, 150));
         }
@@ -374,6 +381,20 @@ impl App {
         if self.fade.is_none() && frame.time - started >= min_time {
             if let Some(result) = scan.take() {
                 let lib = result.map_err(|e| EngineError::InvalidValue(format!("cannot read the folder: {e}")))?;
+                if scan.fresh {
+                    // Say what the rescan did, on screen and in the cache folder's scan.log.
+                    let line = format!(
+                        "Rescan: new index, {} files looked at, {} pictures read anew, {} unreadable, in {:.1} s",
+                        scan.progress.load(Ordering::Relaxed),
+                        found.len(),
+                        lib.unreadable.len(),
+                        scan.started.elapsed().as_secs_f32()
+                    );
+                    let log = self.cache.join("scan.log");
+                    let old = std::fs::read_to_string(&log).unwrap_or_default();
+                    let _ = std::fs::write(&log, format!("{old}{line}\n"));
+                    self.rescan_report = Some((line, 12.0));
+                }
                 self.fade = Some(Fade { t: 0.0, swapped: false });
                 self.pending_first = Some(lib);
             }
@@ -531,6 +552,13 @@ impl App {
         }
         if rescan.is_some() {
             frame.ui.text_styled(Anchor::TopRight, "Looking for changes...", 14.0, rgb(190, 180, 165));
+        }
+        if let Some((line, left)) = &mut self.rescan_report {
+            frame.ui.text_styled(Anchor::TopRight, line.as_str(), 14.0, rgb(240, 220, 170));
+            *left -= frame.dt;
+            if *left <= 0.0 {
+                self.rescan_report = None;
+            }
         }
         if pending.is_some() {
             frame.ui.text_styled(Anchor::TopRight, "Your library changed: it updates when you are back in the entrance hall", 14.0, rgb(240, 220, 170));
