@@ -120,3 +120,7 @@ See the landing sections below.
   hall and gallery: 0 fighting pairs.
 - `cargo test --release`: 30 passed; clippy `-D warnings` and fmt clean.
 - Not yet seen: Arnd's screenshot of the flicker through a door (asked for it).
+- Demo run (`PALACE_ZFIGHT=1 PALACE_DEMO=1`): the scan found the entrance hall's name rules touching
+  two wall sconces (4 mm). `Plan::title_spot` now keeps clear of sconces; the overlap test now builds
+  the real title (`build::title_mesh`) and the sconces (`Plan::sconce_spots`) and covers entrance
+  halls; it failed with the old rule at the same two spots, passes now.

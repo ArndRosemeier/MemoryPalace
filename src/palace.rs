@@ -985,30 +985,8 @@ fn light(world: &mut World, plan: &Plan, origin: Vec3, hall: bool) -> EngineResu
     let fill = if hall { 1.2 } else { 2.2 };
     let fill = world.add_lamp(Lamp::point(origin + Vec3::new(c.x, plan.height - 0.8, c.y), rgb(255, 222, 180), fill, size))?;
     let mut lamps = Vec::new();
-    let mut spots: Vec<(Vec2, Vec2)> = Vec::new(); // wall point, inward normal
-    for door in &plan.doors {
-        let (a, _) = plan.edge(door.edge);
-        let (d, n) = plan.edge_frame(door.edge);
-        for side in [-1.0f32, 1.0] {
-            let at = door.at + side * (DOOR_W * 0.5 + 0.75);
-            if at > 0.4 && at < plan.edge_len(door.edge) - 0.4 {
-                spots.push((a + d * at, n));
-            }
-        }
-    }
-    if hall {
-        for e in 0..plan.floor.len() {
-            let (a, _) = plan.edge(e);
-            let (d, n) = plan.edge_frame(e);
-            for (r0, r1) in plan.free_runs(e, plan::CORNER) {
-                let count = ((r1 - r0) / 4.0).floor() as usize;
-                for k in 0..count {
-                    spots.push((a + d * (r0 + (r1 - r0) * (k as f32 + 0.5) / count as f32), n));
-                }
-            }
-        }
-    }
-    let height = (plan.height * 0.5).clamp(2.5, 3.1);
+    let spots = plan.sconce_spots(hall);
+    let height = plan.sconce_height();
     let mut places = Vec::new();
     for (wall, n) in spots {
         let p = origin + Vec3::new(wall.x, height, wall.y);
@@ -1035,37 +1013,7 @@ fn light(world: &mut World, plan: &Plan, origin: Vec3, hall: bool) -> EngineResu
 /// from below. Returns the entity, the lamps, and the middle of the
 /// lettering with the wall's normal.
 fn title(world: &mut World, plan: &Plan, origin: Vec3, name: &str, spot: plan::TitleSpot) -> EngineResult<(EntityId, Vec<Lamp>, (Vec3, Vec3))> {
-    let text = name.to_uppercase();
-    let font = crate::lettering::TITLE_FONT;
-    let mut cap = spot.cap;
-    let mut w = crate::lettering::width(font, &text, cap).map_err(EngineError::InvalidValue)?;
-    let room = spot.room - 1.0;
-    if w > room {
-        cap *= room / w;
-        w = room;
-    }
-    let gilt = rgb(242, 200, 116);
-    let mut m = crate::lettering::text_mesh(font, &text, cap, 0.045, gilt).map_err(EngineError::InvalidValue)?;
-    // The rules, 4 cm proud, and a diamond stud at each end.
-    let (x, y, z) = (Vec3::X, Vec3::Y, Vec3::Z);
-    let gap = (cap * 0.22).max(0.08);
-    let half = w * 0.5 + 0.45;
-    for ry in [-gap, cap + gap] {
-        build::push_box(&mut m, Vec3::new(0.0, ry, 0.014), x, y, z, Vec3::new(half, 0.014, 0.019), gilt)?;
-        let r = std::f32::consts::FRAC_1_SQRT_2;
-        for side in [-1.0f32, 1.0] {
-            build::push_box(
-                &mut m,
-                Vec3::new(side * (half + 0.06), ry, 0.02),
-                Vec3::new(r, r, 0.0),
-                Vec3::new(-r, r, 0.0),
-                z,
-                Vec3::new(0.045, 0.045, 0.025),
-                gilt,
-            )?;
-        }
-    }
-    m.set_surface_material(SurfaceMaterial { metallic: 1.0, roughness: 0.24, emission: 0.08, ..SurfaceMaterial::default() });
+    let (m, cap, w, gap) = build::title_mesh(name, &spot)?;
     let (a, _) = plan.edge(spot.edge);
     let (d, n) = plan.edge_frame(spot.edge);
     let wall = a + d * spot.at;

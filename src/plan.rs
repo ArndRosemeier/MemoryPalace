@@ -514,6 +514,41 @@ pub struct TitleSpot {
 }
 
 impl Plan {
+    /// Height of the wall sconces' arms.
+    pub fn sconce_height(&self) -> f32 {
+        (self.height * 0.5).clamp(2.5, 3.1)
+    }
+
+    /// Where wall sconces go, as (wall point, inward normal): a pair flanking
+    /// every door, and in halls (no pictures with their own lights) about
+    /// every 4 m along the walls between doors.
+    pub fn sconce_spots(&self, hall: bool) -> Vec<(Vec2, Vec2)> {
+        let mut spots = Vec::new();
+        for door in &self.doors {
+            let (a, _) = self.edge(door.edge);
+            let (d, n) = self.edge_frame(door.edge);
+            for side in [-1.0f32, 1.0] {
+                let at = door.at + side * (DOOR_W * 0.5 + 0.75);
+                if at > 0.4 && at < self.edge_len(door.edge) - 0.4 {
+                    spots.push((a + d * at, n));
+                }
+            }
+        }
+        if hall {
+            for e in 0..self.floor.len() {
+                let (a, _) = self.edge(e);
+                let (d, n) = self.edge_frame(e);
+                for (r0, r1) in self.free_runs(e, CORNER) {
+                    let count = ((r1 - r0) / 4.0).floor() as usize;
+                    for k in 0..count {
+                        spots.push((a + d * (r0 + (r1 - r0) * (k as f32 + 0.5) / count as f32), n));
+                    }
+                }
+            }
+        }
+        spots
+    }
+
     /// The wall for the room's name: the one with the most free band
     /// between its pictures (or doors) and the cornice, preferring the wall
     /// that faces the visitor coming in through door `entry`.
@@ -540,9 +575,17 @@ impl Plan {
                     top = top.max(hg.center.y + hg.h * 0.5 + MAT + FRAME + 0.3);
                 }
             }
-            if self.doors.iter().any(|dr| dr.edge == e) {
+            let has_door = self.doors.iter().any(|dr| dr.edge == e);
+            if has_door {
                 top = top.max(DOOR_H + 0.62);
             }
+            // Wall sconces: flanking every door, and along every wall of a
+            // hall (palace::light), their shades up to 0.35 m above the arm.
+            if has_door || self.hung.is_empty() {
+                top = top.max(self.sconce_height() + 0.4);
+            }
+            // Room for the gilt rule under the letters (palace::title).
+            let top = top + 0.2;
             let band = cornice - top - 0.15;
             let cap = (band * 0.7).min(0.75);
             if cap < 0.28 {
