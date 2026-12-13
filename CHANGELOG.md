@@ -2,6 +2,10 @@
 
 Newest first. Every push to main adds one entry: `python tools/bump_version.py "what it brings"`.
 
+## 0.114 (2026-12-13)
+
+- Turning with the mouse or Q/E is smooth: the view eases into each turn instead of jumping
+
 ## 0.113 (2026-12-13)
 
 - The entrance hall can be shaped like the other rooms (Tab), growing but never smaller than it was built; the console, the settings machine and the door emblems move with it

@@ -1121,9 +1121,10 @@ fn drive(world: &World, frame: &Frame, palace: &Palace, walker: &mut Walker, edi
     }
     if input.mouse_down(MouseButton::Right) {
         let d = input.mouse_delta();
-        walker.turn(-d.x * 0.15 * pace.1, -d.y * 0.15 * pace.1);
+        walker.turn_eased(-d.x * 0.15 * pace.1, -d.y * 0.15 * pace.1);
     }
-    walker.turn(-input.yaw_sign() * 70.0 * pace.1 * frame.dt, 0.0);
+    walker.turn_eased(-input.yaw_sign() * 70.0 * pace.1 * frame.dt, 0.0);
+    walker.ease_turn(frame.dt);
     let speed = if input.down(Key::Shift) { BRISK } else { WALK } * pace.0;
     let mut walls = palace.walls();
     walls.extend_from_slice(desk);

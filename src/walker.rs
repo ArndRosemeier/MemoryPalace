@@ -16,7 +16,16 @@ pub struct Walker {
     /// While looking at a picture: where the eye glides to, and the pose to
     /// return to.
     focus: Option<Focus>,
+    /// Mouse and key turning still to come (degrees yaw, pitch): the view
+    /// eases into it instead of jumping by each frame's mouse movement.
+    turning: Vec2,
 }
+
+/// How quickly the view catches up with the mouse (seconds to cover about
+/// two thirds of the way). Long enough to even out uneven mouse reports and
+/// frame times, short enough not to feel like lag (Arnd: "Mouse turning is
+/// somehow very abrupt.").
+pub const TURN_EASE: f32 = 0.07;
 
 #[derive(Clone, Copy)]
 struct Focus {
@@ -32,7 +41,7 @@ struct Focus {
 
 impl Walker {
     pub fn new(feet: Vec3, yaw: f32) -> Walker {
-        Walker { feet, yaw, pitch: 0.0, vel: Vec3::ZERO, focus: None }
+        Walker { feet, yaw, pitch: 0.0, vel: Vec3::ZERO, focus: None, turning: Vec2::ZERO }
     }
 
     pub fn eye(&self) -> Vec3 {
@@ -132,6 +141,33 @@ impl Walker {
         self.yaw = (self.yaw + dyaw).rem_euclid(360.0);
         self.pitch = (self.pitch + dpitch).clamp(-70.0, 70.0);
     }
+
+    /// Turn by the visitor's mouse or keys: added to the turn still to come,
+    /// which [`Self::ease_turn`] plays out over the next frames.
+    pub fn turn_eased(&mut self, dyaw: f32, dpitch: f32) {
+        if self.focus.is_some() {
+            self.turning = Vec2::ZERO;
+            return;
+        }
+        self.turning += Vec2::new(dyaw, dpitch);
+        // Never more pitch to come than there is room to look up or down.
+        self.turning.y = self.turning.y.clamp(-70.0 - self.pitch, 70.0 - self.pitch);
+    }
+
+    /// Play out part of the turn still to come (frame-rate independent).
+    pub fn ease_turn(&mut self, dt: f32) {
+        if self.focus.is_some() {
+            self.turning = Vec2::ZERO;
+            return;
+        }
+        let k = 1.0 - (-dt.max(0.0) / TURN_EASE).exp();
+        let mut step = self.turning * k;
+        if self.turning.length() < 0.01 {
+            step = self.turning;
+        }
+        self.turning -= step;
+        self.turn(step.x, step.y);
+    }
 }
 
 fn ease(t: f32) -> f32 {
@@ -153,6 +189,23 @@ mod tests {
         let right = engine::camera::Camera::right_xz(w.yaw);
         w.turn(-20.0, 0.0);
         assert!(engine::camera::Camera::facing_xz(w.yaw).dot(right) > 0.3);
+    }
+
+    #[test]
+    fn mouse_turns_ease_in_and_arrive_whatever_the_frame_rate() {
+        for dt in [1.0 / 30.0, 1.0 / 144.0] {
+            let mut w = Walker::new(Vec3::ZERO, 0.0);
+            w.turn_eased(30.0, 100.0);
+            w.ease_turn(dt);
+            assert!(w.yaw > 0.0 && w.yaw < 30.0 * 0.6, "a mouse jump is spread out: {}", w.yaw);
+            let mut t = dt;
+            while t < 0.25 {
+                w.ease_turn(dt);
+                t += dt;
+            }
+            assert!((w.yaw - 30.0).abs() < 1.0, "arrives within a quarter second: {}", w.yaw);
+            assert!(w.pitch <= 70.0 && (w.pitch - 70.0).abs() < 2.0, "pitch stops at the limit: {}", w.pitch);
+        }
     }
 
     #[test]

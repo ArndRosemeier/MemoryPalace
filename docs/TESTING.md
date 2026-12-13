@@ -33,6 +33,7 @@
 | `worldmap::tests::an_outline_far_bigger_than_the_picture_is_cut_to_it` | zoomed far in, the sea is not painted as land |
 | `machine::tests::levers_keep_settings_in_range_and_fractions_span_the_scale` | the settings machine's levers stay in range |
 | `palace::rug_tests::a_big_room_gets_a_capped_number_of_real_lamps` | 160 pictures get at most 24 real lamps; a small room keeps one per picture |
+| `walker::tests::mouse_turns_ease_in_and_arrive_whatever_the_frame_rate` | a mouse jump is spread over frames and arrives within 0.25 s at 30 and 144 fps; pitch stops at its limit |
 | `version::tests::the_changelog_starts_with_a_version_and_every_entry_has_notes` | the version under the medallion and What's new read from CHANGELOG.md |
 | `wallmap::tests::a_pin_splits_into_several_as_the_map_zooms_in` | one pin for two towns on the whole wall, two pins zoomed in, counts kept, none outside the window |
 | `palace::hall_tests::the_entrance_hall_may_grow_but_never_shrink` | the hall takes a bigger floor, refuses a smaller one or a lower ceiling |
