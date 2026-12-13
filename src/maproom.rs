@@ -73,6 +73,8 @@ pub struct MapRoom {
     rim: Option<EntityId>,
     /// Lamps over the map: one high in the middle, a ring under the dome.
     lamps: Vec<LampId>,
+    /// Half see-through, for the obelisks: the map shows through them (Arnd).
+    ghost: Option<CustomMaterialId>,
     painting: Option<(Job<crate::engrave::Picture>, MapView)>,
     obelisks: Vec<Obelisk>,
     /// The level the door set was made for, and the view.
@@ -102,6 +104,7 @@ impl MapRoom {
             wheel: 0.0,
             opened: None,
             lamps: Vec::new(),
+            ghost: None,
         })
     }
 
@@ -146,6 +149,18 @@ impl MapRoom {
     fn floor_of(&self, p: Vec3) -> Vec2 {
         let c = self.hall.map_or(Vec3::ZERO, |h| h.1);
         Vec2::new(c.x - p.x, c.z - p.z)
+    }
+
+    /// The obelisks' material: their own look at half opacity, so the map
+    /// under them still shows ("make the obelisks 50% transparent").
+    fn ghost(&mut self, world: &mut World) -> EngineResult<CustomMaterialId> {
+        if let Some(g) = self.ghost {
+            return Ok(g);
+        }
+        const GHOST: &str = "fn material(m: MaterialIn, base: MaterialOut) -> MaterialOut {\n    var o = base;\n    o.color = vec4<f32>(base.color.rgb, 0.5);\n    return o;\n}\n";
+        let g = world.add_material(CustomMaterial::new("map obelisk", GHOST).see_through())?;
+        self.ghost = Some(g);
+        Ok(g)
     }
 
     /// A door's name: the towns its pictures were taken in, else the place
@@ -387,6 +402,7 @@ impl MapRoom {
                 None => fresh.push(d),
             }
         }
+        let ghost = self.ghost(world)?;
         for d in fresh {
             // Never rise on the visitor: stand at least 2.6 m from the feet.
             let mut floor = d.floor;
@@ -403,6 +419,7 @@ impl MapRoom {
             for part in &self.obelisk.parts {
                 let e = world.place(part.clone(), Place::new(at.x, -SUNK, at.z).with_yaw_deg(yaw))?;
                 world.set_name(e, "map obelisk");
+                world.set_custom_material(e, ghost)?;
                 parts.push(e);
             }
             if let Some(&first) = parts.first() {
@@ -412,6 +429,7 @@ impl MapRoom {
             for part in &self.leaf.parts {
                 let e = world.place(part.clone(), Place::new(at.x, -SUNK, at.z))?;
                 world.set_name(e, "map door");
+                world.set_custom_material(e, ghost)?;
                 leaf.push(e);
             }
             self.obelisks.push(Obelisk { door: MapDoor { floor, ..d }, floor, yaw, parts, leaf, rise: 0.0, alive: true, open: 0.0 });
