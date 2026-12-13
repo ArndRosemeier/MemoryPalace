@@ -113,10 +113,8 @@ struct App {
     fade: Option<Fade>,
     /// Shown on screen when something went wrong that the visitor should know.
     notice: Option<String>,
-    /// The running scan was asked for at the console (reads every file).
-    full_rescan: bool,
-    /// Seconds left to say a rescan found nothing new.
-    rescan_done: f32,
+    /// The folder being opened is to be rescanned (new index, corridor).
+    opening_fresh: bool,
     demo: bool,
     /// The first scan's library, held during the fade into the palace.
     pending_first: Option<Library>,
@@ -194,8 +192,7 @@ fn main() -> EngineResult<()> {
         stage: None,
         fade: None,
         notice: settings_problem.or(root_problem),
-        full_rescan: false,
-        rescan_done: 0.0,
+        opening_fresh: false,
         demo,
         pending_first: None,
         props: std::rc::Rc::new(palace::Props::load()?),
@@ -268,15 +265,20 @@ impl App {
     }
 
     /// Open from the index when this folder is known, else start the
-    /// first-visit scan behind the corridor.
+    /// first-visit scan behind the corridor. A rescan (`opening_fresh`)
+    /// always takes the corridor, with a new index.
     fn open(&mut self, world: &mut World) -> EngineResult<Stage> {
+        let fresh = std::mem::take(&mut self.opening_fresh);
         let Some(root) = self.root.clone() else {
             let empty = Library { root: PathBuf::new(), media: Vec::new(), unreadable: Vec::new() };
             return self.enter_palace(world, empty, None);
         };
-        let index = Index::open(&self.db()).map_err(EngineError::InvalidValue)?;
-        let known = Library::from_index(&root, &index).map_err(EngineError::InvalidValue)?;
-        drop(index);
+        let known = if fresh {
+            None
+        } else {
+            let index = Index::open(&self.db()).map_err(EngineError::InvalidValue)?;
+            Library::from_index(&root, &index).map_err(EngineError::InvalidValue)?
+        };
         match known {
             Some(lib) => {
                 let rescan = Some(Scan::start(root, self.db(), false)?);
@@ -285,7 +287,7 @@ impl App {
             None => Ok(Stage::Loading {
                 corridor: Corridor::new(),
                 loader: Loader::new(self.cache.clone()),
-                scan: Scan::start(root, self.db(), false)?,
+                scan: Scan::start(root, self.db(), fresh)?,
                 started: 0.0,
             }),
         }
@@ -422,10 +424,8 @@ impl App {
         if let Some(scan) = rescan {
             if let Some(result) = scan.take() {
                 *rescan = None;
-                let full = std::mem::take(&mut self.full_rescan);
                 match result {
                     Ok(lib) if !lib.same_as(&palace.lib) => *pending = Some(lib),
-                    Ok(_) if full => self.rescan_done = 6.0,
                     Ok(_) => {}
                     Err(e) => self.notice = Some(format!("Could not look for changes: {e}")),
                 }
@@ -505,11 +505,11 @@ impl App {
                     self.opening = Some(folder);
                     self.fade = Some(Fade { t: 0.0, swapped: false });
                 }
-                Some(console::Action::Rescan) if rescan.is_none() && pending.is_none() => {
-                    if let Some(root) = self.root.clone() {
-                        *rescan = Some(Scan::start(root, self.db(), true)?);
-                        self.full_rescan = true;
-                    }
+                Some(console::Action::Rescan) if self.fade.is_none() => {
+                    // Like the first visit: fade, a new index, the corridor while every file is read.
+                    self.opening = self.root.clone();
+                    self.opening_fresh = true;
+                    self.fade = Some(Fade { t: 0.0, swapped: false });
                 }
                 _ => {}
             }
@@ -530,12 +530,7 @@ impl App {
             frame.ui.text_styled(Anchor::TopRight, format!("Loading {loading} pictures"), 14.0, rgb(190, 180, 165));
         }
         if rescan.is_some() {
-            let what = if self.full_rescan { "Rescan: building the index anew..." } else { "Looking for changes..." };
-            frame.ui.text_styled(Anchor::TopRight, what, 14.0, rgb(190, 180, 165));
-        }
-        if self.rescan_done > 0.0 {
-            self.rescan_done -= frame.dt;
-            frame.ui.text_styled(Anchor::TopRight, "Rescan finished: nothing changed", 14.0, rgb(190, 180, 165));
+            frame.ui.text_styled(Anchor::TopRight, "Looking for changes...", 14.0, rgb(190, 180, 165));
         }
         if pending.is_some() {
             frame.ui.text_styled(Anchor::TopRight, "Your library changed: it updates when you are back in the entrance hall", 14.0, rgb(240, 220, 170));

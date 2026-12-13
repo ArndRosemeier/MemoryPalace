@@ -105,7 +105,9 @@ fn parent_or_top(dir: &Path) -> Option<PathBuf> {
     dir.parent().filter(|p| !p.as_os_str().is_empty()).map(Path::to_path_buf)
 }
 
-fn same(a: &Path, b: &Path) -> bool {
+/// The same folder, however it is spelled (case, slashes, a trailing
+/// separator, links).
+pub fn same(a: &Path, b: &Path) -> bool {
     a == b || matches!((a.canonicalize(), b.canonicalize()), (Ok(x), Ok(y)) if x == y)
 }
 

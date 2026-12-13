@@ -362,7 +362,7 @@ impl Console {
             Entry::Up => Mark::Up,
             Entry::Problem(_) => Mark::Problem,
             Entry::Folder { path, known, .. } => {
-                if self.current.as_deref().is_some_and(|c| c == path) {
+                if self.current.as_deref().is_some_and(|c| crate::browse::same(c, path)) {
                     Mark::Current
                 } else if *known {
                     Mark::Known
@@ -591,20 +591,17 @@ impl Console {
             show_tip(frame.ui.ctx(), &tip);
         }
         let lever_at = self.world(LEVER);
+        let chosen_is_current = self.browser.chosen().is_some_and(|p| self.is_current(&p));
         if let Some(t) = &mut self.pull {
             *t += frame.dt;
             if *t >= 0.3 && !self.fired {
                 self.fired = true;
                 world.play_sound(&kit.clunk, PlaySound::at(lever_at));
                 match self.browser.chosen() {
-                    Some(p) if Some(&p) == self.current.as_ref() => {
-                        if readings.working {
-                            self.last = "busy";
-                        } else {
-                            let at = frame.ui.ctx().input(|i| i.pointer.hover_pos()).map_or((200.0, 200.0), |p| (p.x, p.y));
-                            self.asking = Some(at);
-                            self.last = "asking";
-                        }
+                    Some(_) if chosen_is_current => {
+                        let at = frame.ui.ctx().input(|i| i.pointer.hover_pos()).map_or((200.0, 200.0), |p| (p.x, p.y));
+                        self.asking = Some(at);
+                        self.last = "asking";
                     }
                     Some(p) => {
                         self.last = "opened";
@@ -696,7 +693,7 @@ impl Console {
             Control::Crank => "Click: turn on\nThe mouse wheel turns the drum too".into(),
             Control::CrankBack => "Click: turn back\nThe mouse wheel turns the drum too".into(),
             Control::Lever => match self.browser.chosen() {
-                Some(p) if Some(&p) == self.current.as_ref() => {
+                Some(p) if self.is_current(&p) => {
                     format!(
                         "\"{}\" is open now\nPull: offers a rescan (a new index, every file read again)",
                         p.file_name().map_or_else(|| p.display().to_string(), |n| n.to_string_lossy().into_owned())
@@ -796,6 +793,10 @@ fn face_mesh(dial: engrave::Dial) -> EngineResult<Mesh> {
 
 /// A small brass-edged note beside the mouse.
 impl Console {
+    fn is_current(&self, p: &Path) -> bool {
+        self.current.as_deref().is_some_and(|c| crate::browse::same(c, p))
+    }
+
     /// The rescan question, in the tooltip's brass and dark wood: Some(true)
     /// rescan, Some(false) keep (also Escape), None not answered yet.
     fn ask_rescan(&self, frame: &Frame) -> Option<bool> {

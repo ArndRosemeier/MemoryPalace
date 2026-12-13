@@ -73,6 +73,8 @@ impl Index {
     }
 
     fn with(db: Connection) -> Result<Index, String> {
+        // A scan from before a rescan may still be writing: wait for it.
+        db.busy_timeout(std::time::Duration::from_secs(60)).map_err(|e| e.to_string())?;
         let version: i64 = db.pragma_query_value(None, "user_version", |r| r.get(0)).map_err(|e| e.to_string())?;
         if version == 2 {
             // Version 3 adds where a picture was taken. Rows of version 2
