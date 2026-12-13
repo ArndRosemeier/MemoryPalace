@@ -430,7 +430,7 @@ impl WallMap {
     }
 
     /// Show the marked area (map units, any two corners): a gilt outline
-    /// over a faint golden wash. None takes it away.
+    /// None takes it away.
     pub fn mark(&mut self, world: &mut World, area: Option<(DVec2, DVec2)>) -> EngineResult<()> {
         for e in self.marks.drain(..) {
             world.despawn(e);
@@ -444,8 +444,7 @@ impl WallMap {
         let (ta, tb) = (ta.clamp(0.0, self.length), tb.clamp(0.0, self.length));
         let (va, vb) = (va.clamp(0.0, self.height), vb.clamp(0.0, self.height));
         let gold = rgb(255, 206, 96);
-        let wash = rgba(255, 214, 120, 24);
-        let line = 0.04;
+        let line = 0.05;
         for p in 0..self.panels.len() {
             let pn = &self.panels[p];
             let (t0, t1) = (ta.max(pn.t0), tb.min(pn.t0 + pn.len));
@@ -453,7 +452,9 @@ impl WallMap {
                 continue;
             }
             let yaw = crate::palace::yaw_of(pn.normal);
-            let mut quads: Vec<(f32, f32, f32, f32, Color, f32)> = vec![((t0 + t1) * 0.5, (va + vb) * 0.5, t1 - t0, vb - va, wash, 0.014)];
+            // A gilt outline only: a wash over the area hid the map under it
+            // (the engine draws a vertex colour's alpha opaque on this mesh).
+            let mut quads: Vec<(f32, f32, f32, f32, Color, f32)> = Vec::new();
             for (v, on) in [(va, high), (vb, low)] {
                 if on {
                     quads.push(((t0 + t1) * 0.5, v, t1 - t0, line, gold, 0.03));
