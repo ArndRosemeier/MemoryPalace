@@ -54,10 +54,7 @@ pub struct Player {
     next: Option<Frame>,
     shared: Arc<Shared>,
     rate: Option<u32>,
-    clock: f64,
-    /// The sound stopped moving the clock on (no sound device): frames
-    /// run on their own clock from then on.
-    free_running: bool,
+    clock: Clock,
     frames_done: bool,
     /// Why the frames stopped early, when they did.
     pub error: Option<String>,
@@ -106,7 +103,7 @@ impl Player {
         let (tx, rx) = mpsc::sync_channel(AHEAD);
         let (width, height) = imp::start_frames(path, turn, tx, shared.clone())?;
         let rate = imp::start_sound(path, shared.clone());
-        let player = Player { width, height, rx, next: None, shared: shared.clone(), rate, clock: 0.0, free_running: false, frames_done: false, error: None };
+        let player = Player { width, height, rx, next: None, shared: shared.clone(), rate, clock: Clock::default(), frames_done: false, error: None };
         Ok((player, rate.map(|rate| Sound { rate, shared })))
     }
 
@@ -124,17 +121,11 @@ impl Player {
 
     /// Move the clock on by `dt` and return the newest frame now due.
     pub fn tick(&mut self, dt: f32) -> Option<Vec<u8>> {
-        if !self.paused() {
-            self.clock += dt as f64;
-        }
-        if let (Some(rate), false, false) = (self.rate, self.sound_over(), self.free_running) {
-            let heard = self.shared.played.load(Ordering::Relaxed) as f64 / rate as f64;
-            if self.clock - heard > 0.5 {
-                self.free_running = true;
-            } else {
-                self.clock = heard;
-            }
-        }
+        let heard = match (self.rate, self.sound_over()) {
+            (Some(rate), false) => Some(self.shared.played.load(Ordering::Relaxed) as f64 / rate as f64),
+            _ => None,
+        };
+        let now = self.clock.tick(dt as f64, self.paused(), heard);
         let mut due = None;
         loop {
             if self.next.is_none() && !self.frames_done {
@@ -149,7 +140,7 @@ impl Player {
                 }
             }
             match &self.next {
-                Some(f) if f.t <= self.clock => due = self.next.take().map(|f| f.rgba),
+                Some(f) if f.t <= now => due = self.next.take().map(|f| f.rgba),
                 _ => break,
             }
         }
@@ -162,6 +153,43 @@ impl Player {
     }
 }
 
+/// The playing position. It follows the sound while the sound moves on;
+/// when the sound stands still for half a second (no sound device, the
+/// sound not picked up) it runs on by itself from then on. Before, the
+/// position was set back to the sound's every frame and, with the sound
+/// standing still, never moved: one frame, then nothing (Arnd's PC).
+#[derive(Default)]
+struct Clock {
+    t: f64,
+    heard: f64,
+    still: f64,
+    free: bool,
+}
+
+impl Clock {
+    /// Move on by `dt` (unless paused), given how far the sound has played
+    /// (`None`: silent video or the sound is over). Returns the position.
+    fn tick(&mut self, dt: f64, paused: bool, heard: Option<f64>) -> f64 {
+        if paused {
+            return self.t;
+        }
+        self.t += dt;
+        if let (Some(h), false) = (heard, self.free) {
+            if h > self.heard {
+                self.heard = h;
+                self.still = 0.0;
+                self.t = h;
+            } else {
+                self.still += dt;
+                if self.still > 0.5 {
+                    self.free = true;
+                }
+            }
+        }
+        self.t
+    }
+}
+
 impl Drop for Player {
     fn drop(&mut self) {
         self.shared.stop.store(true, Ordering::Relaxed);
@@ -169,6 +197,11 @@ impl Drop for Player {
 }
 
 /// The video's first frame, upright: its poster when the system has none.
+/// The decoder's own report on `path` (`--video-test`).
+pub fn probe(path: &Path, out: &Path, stem: &str) -> String {
+    imp::probe(path, out, stem)
+}
+
 pub fn first_frame(path: &Path, turn: u8) -> Result<image::RgbaImage, String> {
     let shared = Arc::new(Shared::default());
     let (tx, rx) = mpsc::sync_channel(1);
@@ -276,6 +309,20 @@ pub fn yuv_to_rgba(buf: &[u8], pitch: usize, coded_h: usize, w: u32, h: u32, f: 
     Some(turn_rgba(out, sw, sh, turn))
 }
 
+/// Rows of the luma plane in a frame buffer of `len` bytes, `pitch` apart:
+/// the chroma plane starts after them. A buffer that holds exactly whole
+/// planes tells it (decoders pad the height, 1080 to 1088, without saying);
+/// otherwise the coded height, as far as the buffer reaches.
+#[cfg_attr(not(windows), allow(dead_code))] // used by the Windows decoder
+fn plane_rows(len: usize, pitch: usize, coded: usize) -> usize {
+    let rows = len * 2 / (3 * pitch);
+    if rows >= coded && rows * pitch * 3 / 2 == len {
+        rows
+    } else {
+        coded.min(rows)
+    }
+}
+
 /// Turn an RGBA picture `turn` quarter turns clockwise.
 #[cfg_attr(not(windows), allow(dead_code))] // used by the Windows decoder
 fn turn_rgba(small: Vec<u8>, sw: usize, sh: usize, turn: u8) -> Vec<u8> {
@@ -309,6 +356,10 @@ mod imp {
 
     pub fn start_sound(_path: &Path, _shared: Arc<Shared>) -> Option<u32> {
         None
+    }
+
+    pub fn probe(_path: &Path, _out: &Path, _stem: &str) -> String {
+        "the decoder probe needs Windows\n".into()
     }
 }
 
@@ -446,6 +497,17 @@ mod imp {
                             return;
                         }
                     };
+                    // The decoder often gives no display aperture (iPhone
+                    // HEVC: 1088 coded lines, 1080 shown; the rest is junk,
+                    // Arnd's PC). The file's own header has the true size.
+                    if lay.shown == lay.coded {
+                        if let Ok(v) = crate::mov::read(&path) {
+                            let (hw, hh) = if v.turn % 2 == 1 { (v.height, v.width) } else { (v.width, v.height) };
+                            if hw > 0 && hh > 0 && hw <= lay.coded.0 && hh <= lay.coded.1 {
+                                lay.shown = (hw, hh);
+                            }
+                        }
+                    }
                     let (w, h) = lay.shown;
                     let steps = shrink_steps(w, h);
                     let _ = ready_tx.send(Ok(out_size(w, h, turn, steps)));
@@ -467,8 +529,8 @@ mod imp {
                         if flags & MF_SOURCE_READERF_CURRENTMEDIATYPECHANGED.0 as u32 != 0 {
                             // Same picture size, maybe new padding.
                             if let Ok(l) = r.GetCurrentMediaType(VIDEO).map_err(|e| e.to_string()).and_then(|t| layout(&t, ten_bit)) {
-                                if l.shown == lay.shown {
-                                    lay = l;
+                                if l.coded == lay.coded || l.shown == lay.shown {
+                                    lay = Layout { shown: lay.shown, ..l };
                                 }
                             }
                         }
@@ -482,8 +544,7 @@ mod imp {
                                 if pitch > 0 && len > 0 {
                                     let data = std::slice::from_raw_parts(p as *const u8, len);
                                     let pitch = pitch as usize;
-                                    // Coded height as laid out in this buffer.
-                                    let coded_h = (lay.coded.1 as usize).min(len * 2 / (3 * pitch));
+                                    let coded_h = plane_rows(len, pitch, lay.coded.1 as usize);
                                     rgba = yuv_to_rgba(data, pitch, coded_h, w, h, lay.yuv, turn, steps);
                                 }
                                 let _ = b2.Unlock2D();
@@ -493,7 +554,7 @@ mod imp {
                             if buf.Lock(&mut p, None, Some(&mut l)).is_ok() {
                                 let data = std::slice::from_raw_parts(p as *const u8, l as usize);
                                 let pitch = lay.coded.0 as usize * bps;
-                                let coded_h = (lay.coded.1 as usize).min(l as usize * 2 / (3 * pitch.max(1)));
+                                let coded_h = plane_rows(l as usize, pitch.max(1), lay.coded.1 as usize);
                                 rgba = yuv_to_rgba(data, pitch, coded_h, w, h, lay.yuv, turn, steps);
                                 let _ = buf.Unlock();
                             }
@@ -510,6 +571,151 @@ mod imp {
             })
             .map_err(|e| format!("cannot start the video thread: {e}"))?;
         ready_rx.recv_timeout(std::time::Duration::from_secs(10)).map_err(|_| "the video did not open in time".to_string())?
+    }
+
+    /// What the decoder offers and hands over for `path`, for the video
+    /// test (`--video-test`): native types, the negotiated type, the first
+    /// samples' buffers (raw dumps `<stem>_<n>.yuv` in `out`).
+    pub fn probe(path: &Path, out: &Path, stem: &str) -> String {
+        use std::fmt::Write;
+        let mut rep = String::new();
+        let _mf = match Mf::start() {
+            Ok(m) => m,
+            Err(e) => return format!("  {e}\n"),
+        };
+        let sub = |t: &IMFMediaType| -> String {
+            // SAFETY: reading attributes of a live media type.
+            unsafe {
+                match t.GetGUID(&MF_MT_SUBTYPE) {
+                    Ok(g) => {
+                        let fourcc = g.data1.to_le_bytes();
+                        if fourcc.iter().all(|c| c.is_ascii_graphic()) {
+                            format!("{} ({g:?})", String::from_utf8_lossy(&fourcc))
+                        } else {
+                            format!("{g:?}")
+                        }
+                    }
+                    Err(e) => format!("no subtype: {e}"),
+                }
+            }
+        };
+        // SAFETY: COM calls on this thread's own objects; buffers are read
+        // only while locked and only within their length.
+        unsafe {
+            let attrs = {
+                let mut a: Option<IMFAttributes> = None;
+                if let Err(e) = MFCreateAttributes(&mut a, 1) {
+                    return format!("  MFCreateAttributes: {e}\n");
+                }
+                a.expect("attributes")
+            };
+            match MFCreateSourceReaderFromURL(&HSTRING::from(path.as_os_str()), &attrs) {
+                Ok(r) => {
+                    for k in 0..8 {
+                        match r.GetNativeMediaType(VIDEO, k) {
+                            Ok(t) => {
+                                let size = t.GetUINT64(&MF_MT_FRAME_SIZE).unwrap_or(0);
+                                let _ = writeln!(rep, "  native type {k}: {} {}x{}", sub(&t), size >> 32, size as u32);
+                            }
+                            Err(_) => break,
+                        }
+                    }
+                }
+                Err(e) => {
+                    let _ = writeln!(rep, "  cannot open: {e}");
+                    return rep;
+                }
+            }
+            for (name, fmt, ten) in [("NV12", &MFVideoFormat_NV12, false), ("P010", &MFVideoFormat_P010, true)] {
+                let r = match reader(path, VIDEO, &MFMediaType_Video, fmt, false) {
+                    Ok(r) => r,
+                    Err(e) => {
+                        let _ = writeln!(rep, "  {name}: refused: {e}");
+                        continue;
+                    }
+                };
+                let t = match r.GetCurrentMediaType(VIDEO) {
+                    Ok(t) => t,
+                    Err(e) => {
+                        let _ = writeln!(rep, "  {name}: no current type: {e}");
+                        continue;
+                    }
+                };
+                let stride = t.GetUINT32(&MF_MT_DEFAULT_STRIDE).map(|v| v as i32);
+                match layout(&t, ten) {
+                    Ok(l) => {
+                        let _ = writeln!(
+                            rep,
+                            "  {name}: current {} coded {}x{} shown {}x{} yuv {:?} matrix {:?} range {:?} default stride {stride:?}",
+                            sub(&t),
+                            l.coded.0,
+                            l.coded.1,
+                            l.shown.0,
+                            l.shown.1,
+                            l.yuv,
+                            t.GetUINT32(&MF_MT_YUV_MATRIX).ok(),
+                            t.GetUINT32(&MF_MT_VIDEO_NOMINAL_RANGE).ok()
+                        );
+                    }
+                    Err(e) => {
+                        let _ = writeln!(rep, "  {name}: layout: {e}");
+                        continue;
+                    }
+                }
+                for n in 0..3 {
+                    let (mut flags, mut ts) = (0u32, 0i64);
+                    let mut sample: Option<IMFSample> = None;
+                    if let Err(e) = r.ReadSample(VIDEO, 0, None, Some(&mut flags), Some(&mut ts), Some(&mut sample)) {
+                        let _ = writeln!(rep, "    sample {n}: ReadSample failed: {e}");
+                        break;
+                    }
+                    let Some(sample) = sample else {
+                        let _ = writeln!(rep, "    sample {n}: none (flags {flags:#x})");
+                        continue;
+                    };
+                    let count = sample.GetBufferCount().unwrap_or(0);
+                    let Ok(buf) = sample.ConvertToContiguousBuffer() else {
+                        let _ = writeln!(rep, "    sample {n}: no contiguous buffer");
+                        continue;
+                    };
+                    let len = buf.GetCurrentLength().unwrap_or(0);
+                    let mut line = format!("    sample {n}: t {:.3}s flags {flags:#x} buffers {count} length {len}", ts as f64 * 1e-7);
+                    match buf.cast::<IMF2DBuffer>() {
+                        Ok(b2) => {
+                            let (mut p, mut pitch) = (std::ptr::null_mut(), 0i32);
+                            match b2.Lock2D(&mut p, &mut pitch) {
+                                Ok(()) => {
+                                    let contiguous = b2.IsContiguousFormat().unwrap_or(BOOL(0));
+                                    let clen = b2.GetContiguousLength().unwrap_or(0);
+                                    let _ = write!(line, " | 2D pitch {pitch} contiguous {} contiguous length {clen}", contiguous.as_bool());
+                                    let _ = b2.Unlock2D();
+                                }
+                                Err(e) => {
+                                    let _ = write!(line, " | Lock2D failed: {e}");
+                                }
+                            }
+                        }
+                        Err(_) => line.push_str(" | not a 2D buffer"),
+                    }
+                    let (mut p, mut l) = (std::ptr::null_mut(), 0u32);
+                    if buf.Lock(&mut p, None, Some(&mut l)).is_ok() {
+                        let data = std::slice::from_raw_parts(p as *const u8, l as usize);
+                        let file = out.join(format!("{stem}_{name}_{n}.yuv"));
+                        match std::fs::write(&file, data) {
+                            Ok(()) => {
+                                let _ = write!(line, " | dumped {}", file.display());
+                            }
+                            Err(e) => {
+                                let _ = write!(line, " | dump failed: {e}");
+                            }
+                        }
+                        let _ = buf.Unlock();
+                    }
+                    let _ = writeln!(rep, "{line}");
+                }
+            }
+        }
+        rep
     }
 
     pub fn start_sound(path: &Path, shared: Arc<Shared>) -> Option<u32> {
@@ -614,6 +820,35 @@ mod tests {
         let ten = Yuv { ten_bit: true, ..f };
         assert_eq!(yuv_to_rgba(&p, 4, 2, 2, 2, ten, 0, 0).unwrap()[..4], [255, 255, 255, 255]);
         assert!(yuv_to_rgba(&p[..6], 4, 2, 2, 2, ten, 0, 0).is_none(), "too short");
+    }
+
+    #[test]
+    fn the_clock_follows_the_sound_and_runs_on_without_it() {
+        let mut c = Clock::default();
+        // The sound moves on: the clock is the sound's position.
+        for k in 1..=30 {
+            let t = c.tick(1.0 / 60.0, false, Some(k as f64 / 60.0));
+            assert!((t - k as f64 / 60.0).abs() < 1e-9);
+        }
+        // No sound device: the clock still moves, from the first tick.
+        let mut c = Clock::default();
+        let mut t = 0.0;
+        for _ in 0..120 {
+            t = c.tick(1.0 / 60.0, false, Some(0.0));
+        }
+        assert!((t - 2.0).abs() < 1e-6, "{t}");
+        // Paused: it stands.
+        assert_eq!(c.tick(1.0 / 60.0, true, Some(0.0)), t);
+    }
+
+    #[test]
+    fn padded_planes_are_found_from_the_buffer_length() {
+        // 1920x1080 said, 1088 rows in the buffer: chroma after 1088 rows.
+        assert_eq!(plane_rows(1920 * 1088 * 3 / 2, 1920, 1080), 1088);
+        assert_eq!(plane_rows(1920 * 1088 * 3 / 2, 1920, 1088), 1088);
+        // Spare bytes at the end: the coded height.
+        assert_eq!(plane_rows(1920 * 1088 * 3 / 2 + 4096, 1920, 1088), 1088);
+        assert_eq!(plane_rows(1472 * 1088 * 3 / 2, 1472, 1088), 1088);
     }
 
     #[test]

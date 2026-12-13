@@ -4,6 +4,10 @@ One screen, overwritten in place.
 
 ## Now
 
+- 2026-12-13: the app remembers where you stood and starts there; a brass medallion (or Home)
+  goes straight back to the entrance hall; doors back are green marble with gilt flutes; the
+  console no longer stays behind in a room (ledger 54). Next: the short stall entering a room, the
+  floor/ceiling flicker in big rooms, sideways photos in one December room (asked Arnd).
 - 2026-12-13: videos play on their wall with sound (click one; click again to pause), as
   their poster with a gilt play button until then. Windows only (Media Foundation). Waiting
   for Arnd to try it on his PC.
