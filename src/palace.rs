@@ -24,8 +24,12 @@ use std::path::PathBuf;
 
 /// Metres between grid cells: more than the largest room plus its walls.
 pub const CELL: f32 = 160.0;
-/// Pictures swapped onto the walls per frame (each is a texture upload).
-const SWAPS_PER_FRAME: usize = 4;
+/// Picture pixels put on the walls per frame (each picture is a texture
+/// upload, compressed on the card). Four pictures a frame of any size made
+/// frames of 50-100 ms on entering a room on Arnd's PC (all waiting on the
+/// graphics card): now about one 1024 px picture, or many small ones, a
+/// frame; at least one picture always goes.
+const SWAP_PIXELS_PER_FRAME: u64 = 1_100_000;
 /// Most lamps the palace keeps on: under the Engine's 256 a frame, with
 /// room to spare (see `Palace::relight`).
 const LAMP_BUDGET: usize = 230;
@@ -1074,12 +1078,14 @@ impl Palace {
         }
         self.ready.extend(self.loader.take_done());
         // Nearest first; at most a few swaps a frame (all of them when sync).
-        let budget = if sync { usize::MAX } else { SWAPS_PER_FRAME };
+        let budget = if sync { u64::MAX } else { SWAP_PIXELS_PER_FRAME };
         let mut swaps = 0;
+        let mut pixels: u64 = 0;
         let mut keep = Vec::new();
         let ready = std::mem::take(&mut self.ready);
         for done in ready {
-            if swaps >= budget {
+            let size = done.result.as_ref().map_or(0, |im| im.width() as u64 * im.height() as u64);
+            if swaps > 0 && pixels + size > budget {
                 keep.push(done);
                 continue;
             }
@@ -1103,6 +1109,7 @@ impl Palace {
                     p.entity = e;
                     p.shown = Some(done.tier);
                     swaps += 1;
+                    pixels += w as u64 * h as u64;
                 }
                 Err(err) if self.lib.media[p.media].kind == Kind::Video => {
                     // No poster: the dark screen and its play mark stay,
