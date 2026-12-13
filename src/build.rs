@@ -199,6 +199,37 @@ pub fn room_meshes(plan: &Plan, style: &Style) -> EngineResult<RoomMeshes> {
     Ok(RoomMeshes { walls, floor, ceiling, stone, frames, mats, wood })
 }
 
+/// A room's name as raised gilt capitals between two gilt rules with
+/// diamond studs at their ends, made to fit `spot` (wall frame: x along the
+/// wall, y up from the baseline, +z out). Returns the mesh, the capitals'
+/// height, the lettering's width and the gap to the rules.
+pub fn title_mesh(name: &str, spot: &crate::plan::TitleSpot) -> EngineResult<(Mesh, f32, f32, f32)> {
+    let text = name.to_uppercase();
+    let font = crate::lettering::TITLE_FONT;
+    let mut cap = spot.cap;
+    let mut w = crate::lettering::width(font, &text, cap).map_err(EngineError::InvalidValue)?;
+    let room = spot.room - 1.0;
+    if w > room {
+        cap *= room / w;
+        w = room;
+    }
+    let gilt = rgb(242, 200, 116);
+    let mut m = crate::lettering::text_mesh(font, &text, cap, 0.045, gilt).map_err(EngineError::InvalidValue)?;
+    // The rules, 4 cm proud, and a diamond stud at each end.
+    let (x, y, z) = (Vec3::X, Vec3::Y, Vec3::Z);
+    let gap = (cap * 0.22).max(0.08);
+    let half = w * 0.5 + 0.45;
+    for ry in [-gap, cap + gap] {
+        push_box(&mut m, Vec3::new(0.0, ry, 0.014), x, y, z, Vec3::new(half, 0.014, 0.019), gilt)?;
+        let r = std::f32::consts::FRAC_1_SQRT_2;
+        for side in [-1.0f32, 1.0] {
+            push_box(&mut m, Vec3::new(side * (half + 0.06), ry, 0.02), Vec3::new(r, r, 0.0), Vec3::new(-r, r, 0.0), z, Vec3::new(0.045, 0.045, 0.025), gilt)?;
+        }
+    }
+    m.set_surface_material(SurfaceMaterial { metallic: 1.0, roughness: 0.24, emission: 0.08, ..SurfaceMaterial::default() });
+    Ok((m, cap, w, gap))
+}
+
 /// Four bars round a rectangle: outer half sizes `fw` x `fh`, bars `bar`
 /// wide, centred `depth` either side of `c` along the normal.
 #[allow(clippy::too_many_arguments)]
@@ -486,8 +517,12 @@ mod tests {
     }
 
     fn check_room(aspects: &[f32], doors: usize, look: &crate::edit::Look) {
-        let plan = crate::plan::plan_room(&crate::plan::Needs { aspects, child_doors: doors, has_back_door: true });
-        check_plan(&plan, look, &format!("{} pictures, {doors} doors", aspects.len()));
+        check_room_back(aspects, doors, true, look);
+    }
+
+    fn check_room_back(aspects: &[f32], doors: usize, back: bool, look: &crate::edit::Look) {
+        let plan = crate::plan::plan_room(&crate::plan::Needs { aspects, child_doors: doors, has_back_door: back });
+        check_plan(&plan, look, &format!("{} pictures, {doors} doors, back door {back}", aspects.len()));
     }
 
     fn check_plan(plan: &crate::plan::Plan, look: &crate::edit::Look, what: &str) {
@@ -511,15 +546,34 @@ mod tests {
                 Place::new(hg.center.x, hg.center.y, hg.center.z).with_yaw_deg(hg.normal.x.atan2(hg.normal.z).to_degrees()),
             );
         }
+        let (brass, glow) = sconce().unwrap();
+        for (p, n) in plan.sconce_spots(plan.hung.is_empty()) {
+            let place = Place::new(p.x, plan.sconce_height(), p.y).with_yaw_deg(n.x.atan2(n.y).to_degrees());
+            check.add("sconce", &brass, place);
+            check.add("sconce glow", &glow, place);
+        }
+        // Halls are checked as the entrance hall (no way in), galleries as
+        // entered through their first door.
+        let entry = if plan.hung.is_empty() { None } else { Some(0) };
+        if let Some(spot) = plan.title_spot(entry) {
+            let (m, ..) = title_mesh("Entrance hall", &spot).unwrap();
+            let (a, _) = plan.edge(spot.edge);
+            let (d, n) = plan.edge_frame(spot.edge);
+            let w = a + d * spot.at - n * 0.005;
+            check.add("title", &m, Place::new(w.x, spot.base, w.y).with_yaw_deg(n.x.atan2(n.y).to_degrees()));
+        }
         let report = check.run();
         assert!(report.is_clean(), "{what}:\n{}", report.summary(25));
     }
 
-    /// Builds and checks four whole rooms (about 40 ms in release).
+    /// Builds and checks eight whole rooms (about 70 ms in release).
     #[test]
     fn room_parts_never_z_fight() {
         let look = crate::edit::Look::default();
-        check_room(&[], 5, &look);
+        // Halls: the entrance hall (no way back) and halls further in.
+        for (doors, back) in [(1, false), (2, false), (3, false), (2, true), (5, true)] {
+            check_room_back(&[], doors, back, &look);
+        }
         let few = [1.5, 0.75, 1.33, 1.0, 1.78, 0.56, 1.5, 1.5, 1.33, 0.75, 1.0, 1.5];
         check_room(&few, 1, &look);
         let many: Vec<f32> = (0..90).map(|i| [1.5, 0.75, 1.33, 1.78][i % 4]).collect();

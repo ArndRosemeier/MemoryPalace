@@ -17,6 +17,7 @@ mod hud;
 mod images;
 mod index;
 mod layout;
+mod lettering;
 mod library;
 mod loader;
 mod palace;
@@ -39,8 +40,8 @@ use std::sync::{Arc, Mutex};
 use walker::Walker;
 
 const FOV: f32 = 60.0;
-const WALK: f32 = 1.5;
-const BRISK: f32 = 3.2;
+const WALK: f32 = 3.0;
+const BRISK: f32 = 6.4;
 const FADE: f32 = 0.9;
 
 /// A scan running on a background thread.
@@ -106,11 +107,12 @@ struct App {
     /// Most doorways in one frame that showed nothing beyond them for want
     /// of engine views (verify report).
     most_over_budget: u32,
+    /// Most lamps in the world in one frame (verify report).
+    most_lamps: usize,
     /// A fixed view for screenshots (PALACE_VIEW), and whether it is set up.
     view: Option<View>,
     view_set: bool,
-    /// The room name shown large on entering, and the fading key hints.
-    title: hud::TitleCard,
+    /// The fading key hints.
     hints: hud::Hints,
     /// PALACE_ZFIGHT=1: scan the built rooms for z-fighting once, print it and fail the verify run on any.
     zfight: Option<bool>,
@@ -125,6 +127,7 @@ enum View {
     Gallery,
     Closeup,
     Edit,
+    Title,
 }
 
 fn view_from_env() -> EngineResult<Option<View>> {
@@ -134,7 +137,8 @@ fn view_from_env() -> EngineResult<Option<View>> {
         Some("gallery") => Ok(Some(View::Gallery)),
         Some("closeup") => Ok(Some(View::Closeup)),
         Some("edit") => Ok(Some(View::Edit)),
-        Some(other) => Err(EngineError::InvalidValue(format!("PALACE_VIEW={other:?}: use hall, gallery, closeup or edit"))),
+        Some("title") => Ok(Some(View::Title)),
+        Some(other) => Err(EngineError::InvalidValue(format!("PALACE_VIEW={other:?}: use hall, gallery, closeup, edit or title"))),
     }
 }
 
@@ -162,9 +166,9 @@ fn main() -> EngineResult<()> {
         props: std::rc::Rc::new(palace::Props::load()?),
         editor: editor::Editor::default(),
         most_over_budget: 0,
+        most_lamps: 0,
         view: view_from_env()?,
         view_set: false,
-        title: hud::TitleCard::default(),
         hints: hud::Hints::default(),
         zfight: engine::env::flag("PALACE_ZFIGHT", false).then_some(false),
     };
@@ -418,6 +422,7 @@ impl App {
                 palace.ensure_around(world, room)?;
             }
         }
+        palace.tick_lights(world, frame.dt)?;
         let (yaw, pitch) = walker.view();
         let eye = walker.eye();
         world.look_first_person(eye, yaw, pitch);
@@ -457,12 +462,6 @@ impl App {
         if pending.is_some() {
             frame.ui.text_styled(Anchor::TopRight, "Your library changed: it updates when you are back in the entrance hall", 14.0, rgb(240, 220, 170));
         }
-        if self.fade.is_none() {
-            self.title.enter(palace.current, &node.name, node.items.len(), frame.time);
-        }
-        if !self.editor.on && !walker.focused() {
-            self.title.draw(frame);
-        }
         if !self.editor.on {
             if walker.focused() {
                 frame.ui.text_styled(Anchor::Bottom, "Click or move to step back", 16.0, rgb(232, 222, 205));
@@ -488,6 +487,10 @@ impl App {
             self.zfight = Some(true);
             zfight_scan(world, &self.cache);
         }
+        let lamps = world.lamps().count();
+        self.most_lamps = self.most_lamps.max(lamps);
+        world.report("lamps_most", self.most_lamps);
+        world.check("lamps stay within the 256 the Engine lights", lamps <= 256);
         world.check("eye is finite", eye.is_finite());
         world.check("visitor is inside a room", palace.room_at(walker.feet).is_some());
         Ok(None)
@@ -585,6 +588,20 @@ fn stage_view(world: &mut World, frame: &Frame, palace: &mut Palace, walker: &mu
         View::Closeup => {
             if let Some(p) = palace.rooms[&node].pictures.get(3).or(palace.rooms[&node].pictures.first()) {
                 walker.look_at(p.center, p.normal, p.h, p.w, FOV, frame.aspect);
+            }
+        }
+        View::Title => {
+            // The room's name, seen from across the room.
+            if let Some((mid, n)) = palace.rooms[&node].title {
+                let room = &palace.rooms[&node];
+                let mut back = 8.0;
+                while back > 2.0 && !room.contains(mid + n * back) {
+                    back -= 0.5;
+                }
+                let feet = Vec3::new(mid.x, 0.0, mid.z) + n * (back - 0.6);
+                *walker = Walker::new(feet, palace::yaw_of(-n));
+                let up = (mid.y - walker.eye().y).atan2(back).to_degrees();
+                walker.turn(0.0, up * 0.8);
             }
         }
         View::Edit => {

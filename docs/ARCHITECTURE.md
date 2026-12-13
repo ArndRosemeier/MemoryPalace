@@ -20,6 +20,8 @@
 | Move the visitor | `Walker` (+ `world.travel` for portals) | setting the camera by hand |
 | A room's default finishes (before the visitor picks any) | `edit::Look::for_room(key, hall)` | colours chosen in the builder |
 | Lettering on screen (fonts, room title card, fading key hints) | `hud.rs` (`install_fonts`, `TitleCard`, `Hints`) | other fonts or ad-hoc title drawing |
+| Switch room lamps (only the current room has picture lights; under the Engine's 256) | `Palace::relight` (after `ensure_around` and `reshape`), `Palace::tick_lights` | `add_lamp` for rooms elsewhere |
+| A room's name in 3D | `Plan::title_spot` + `lettering::text_mesh`, placed by `palace::title` | screen title cards |
 | Find z-fighting | `PALACE_ZFIGHT=1` (whole world, `build::tests::zfight_rule`) and `build::tests::room_parts_never_z_fight` | fixing flicker by eye |
 | Shoot fixed views for before/after pictures | `PALACE_VIEW=hall\|gallery\|closeup\|edit` via `tools/shoot_views.sh` | hand-placed cameras in tests |
 
@@ -31,10 +33,11 @@
 - `layout.rs`: grouping into a tree of halls and galleries.
 - `plan.rs`: room polygons (CCW in x/z), doors, hanging, triangulation.
 - `build.rs`: room meshes (walls, dado panelling, skirting, stepped cornice, coffered ceiling, carved door surrounds, deep gilt frames, mats, wall sconces), finishes and texture layers.
-- `hud.rs`: fonts (Alegreya Sans, Cinzel, IM Fell English; OFL, in `assets/fonts/`), the title card on entering a room, key hints that fade.
+- `hud.rs`: fonts (Alegreya Sans, Cinzel, IM Fell English; OFL, in `assets/fonts/`), key hints that fade.
+- `lettering.rs`: raised 3D letters from a font (ttf-parser outlines, lyon fill, extruded sides).
 - `edit.rs`: room shapes the visitor makes: wall, corner, ceiling and nook operations, checks, picking. Pure, tested.
 - `editor.rs`: edit mode input: hover outline, selection, wheel notches, undo, finish swatches, debounced saves.
-- `palace.rs`: rooms on a hidden 160 m grid in one space, portals between door pairs, lamps and sconces, a light haze per room, rugs, brass door plates, picture tiers.
+- `palace.rs`: rooms on a hidden 160 m grid in one space, portals between door pairs, lamps by tier (`relight`), sconces, the room's 3D name, rugs, brass door plates, picture tiers.
 - `loader.rs`: low-priority decode threads, nearest-first queue.
 - `images.rs`: HEIC (heif-oxide) and JPEG/PNG/WebP (image) decoding, EXIF orientation, thumbnail cache.
 - `walker.rs`: walking with eased velocity, wall sliding, focus glide to a picture.
