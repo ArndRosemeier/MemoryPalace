@@ -9,7 +9,8 @@
 | `layout::tests::the_entrance_hall_opens_into_one_wing_per_sorting` | one wing per sorting; the folders hall stays out of saved-shape keys |
 | `layout::tests::the_month_wing_ignores_folders` | months gather pictures from every folder |
 | `layout::tests::a_year_hall_has_a_door_for_each_month_with_pictures` | Months: a hall of years, then a door per month with pictures |
-| `layout::tests::many_years_split_into_decades` | many years gather into decades first |
+| `layout::tests::every_year_has_its_own_door_in_the_months_hall` | the Months hall opens straight into each year (up to 50; more: decades named "1990 to 1999") |
+| `plan::tests::the_hall_of_years_holds_every_year_and_fits_its_cell` | a hall with 50 year doors fits its grid cell |
 | `settings::tests::settings_round_trip_and_a_missing_file_is_a_first_start` | the last folder is remembered; a damaged file is an error, not silence |
 | `browse::tests::browsing_lists_folders_goes_in_and_comes_back_facing_where_it_was` | the drum's listing, going in and up |
 | `browse::tests::an_unreadable_folder_says_why` | no silent empty listing |

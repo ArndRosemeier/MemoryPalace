@@ -149,7 +149,8 @@ pub struct Palace {
     pub lamps_on: usize,
     /// The open free-standing door of the map hall, if any.
     side: Option<SideDoor>,
-    side_slot: Option<usize>,
+    /// The first tree node of the open map door's rooms (all after it are its).
+    side_first: Option<usize>,
 }
 
 #[derive(Default, Clone, Copy, serde::Serialize)]
@@ -187,7 +188,7 @@ impl Palace {
             notice,
             lamps_on: 0,
             side: None,
-            side_slot: None,
+            side_first: None,
             props,
             lib,
             tree,
@@ -214,20 +215,22 @@ impl Palace {
     /// world) facing `normal`, the gallery is built and the portal linked.
     /// One such door at a time; an earlier one closes. Returns the gallery.
     pub fn open_side(&mut self, world: &mut World, hall: usize, name: String, items: Vec<usize>, at: Vec3, normal: Vec3) -> EngineResult<usize> {
-        self.close_side(world);
-        let node = Node { name, wing: Some(crate::layout::Sort::Place), keyed: true, children: vec![], items, parent: Some(hall) };
-        // Reuse the slot of the last free-standing door's gallery.
-        let gallery = match self.side_slot {
-            Some(g) => {
-                self.tree.nodes[g] = node;
-                g
-            }
-            None => {
-                self.tree.nodes.push(node);
-                self.tree.nodes.len() - 1
-            }
-        };
-        self.side_slot = Some(gallery);
+        if !self.close_side(world) {
+            // The visitor is behind the open one (cannot happen from the hall).
+            return Ok(self.side.as_ref().map_or(hall, |s| s.gallery));
+        }
+        // The door's rooms go at the end of the tree and are cut off again
+        // when it closes. More pictures than one room holds: a hall of their
+        // years and months (else one room of thousands: too big to draw).
+        let first = self.tree.nodes.len();
+        let gallery = first;
+        let many = items.len() > crate::layout::MAX_PER_ROOM;
+        let own = if many { vec![] } else { items.clone() };
+        self.tree.nodes.push(Node { name, wing: Some(crate::layout::Sort::Place), keyed: true, children: vec![], items: own, parent: Some(hall) });
+        if many {
+            crate::layout::hang_by_month(&mut self.tree, &self.lib, gallery, &items);
+        }
+        self.side_first = Some(first);
         self.side = Some(SideDoor { hall, gallery, at, normal });
         if let Some(room) = self.rooms.get_mut(&hall) {
             room.doors.push(Door { target: gallery, at, normal, opening: None, veil: None, portal: None });
@@ -244,11 +247,15 @@ impl Palace {
     /// the visitor stands in that gallery. Returns whether it is closed.
     pub fn close_side(&mut self, world: &mut World) -> bool {
         let Some(s) = self.side.take() else { return true };
-        if self.current == s.gallery {
+        let first = self.side_first.unwrap_or(s.gallery);
+        if self.current >= first {
             self.side = Some(s);
             return false;
         }
-        self.take_down(world, s.gallery, false);
+        let behind: Vec<usize> = self.rooms.keys().copied().filter(|&k| k >= first).collect();
+        for k in behind {
+            self.take_down(world, k, false);
+        }
         if let Some(room) = self.rooms.get_mut(&s.hall) {
             if let Some(k) = room.doors.iter().position(|d| d.target == s.gallery) {
                 let d = room.doors.remove(k);
@@ -260,6 +267,8 @@ impl Palace {
                 }
             }
         }
+        self.tree.nodes.truncate(first);
+        self.side_first = None;
         true
     }
 

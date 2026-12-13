@@ -15,6 +15,10 @@ use std::path::PathBuf;
 
 /// Doors to children in one hall (plus the door back).
 pub const MAX_DOORS: usize = 12;
+/// The Months hall opens straight into every year up to this many (Arnd:
+/// "just build a bigger room. Only if there are more than 50 years go for
+/// decades"); more gather into decade halls named "1990 to 1999".
+pub const MAX_YEAR_DOORS: usize = 50;
 /// Media in one gallery before it continues in a next room.
 pub const MAX_PER_ROOM: usize = 160;
 
@@ -90,8 +94,8 @@ pub fn build(lib: &Library) -> Tree {
             Sort::Folder => by_folder(lib),
             Sort::Month => {
                 // A hall of years, each opening into its months (Arnd).
-                let years = by_year(&mut tree, lib);
-                attach(&mut tree, hall, years, lib, 0, sort);
+                let years = by_year(&mut tree, lib, 0..lib.media.len());
+                attach_years(&mut tree, hall, years, lib);
                 continue;
             }
             Sort::Place => no_place(lib),
@@ -117,10 +121,10 @@ pub fn month_name(year: i64, month: u32) -> String {
 
 /// One hall per year, in time order, each with a door for every month that
 /// has pictures (at most 12). Returns the year halls, not yet attached.
-fn by_year(tree: &mut Tree, lib: &Library) -> Vec<usize> {
+fn by_year(tree: &mut Tree, lib: &Library, items: impl Iterator<Item = usize>) -> Vec<usize> {
     let mut months: BTreeMap<i64, BTreeMap<u32, Vec<usize>>> = BTreeMap::new();
-    for (i, m) in lib.media.iter().enumerate() {
-        let (y, mo) = year_month(m.time);
+    for i in items {
+        let (y, mo) = year_month(lib.media[i].time);
         months.entry(y).or_default().entry(mo).or_default().push(i);
     }
     let mut years = Vec::new();
@@ -135,6 +139,44 @@ fn by_year(tree: &mut Tree, lib: &Library) -> Vec<usize> {
         years.push(hall);
     }
     years
+}
+
+/// Hang year halls under `hall`: each year its own door up to
+/// [`MAX_YEAR_DOORS`], else decade halls named "1990 to 1999".
+fn attach_years(tree: &mut Tree, hall: usize, years: Vec<usize>, lib: &Library) {
+    let sort = Sort::Month;
+    if years.len() <= MAX_YEAR_DOORS {
+        for y in years {
+            tree.nodes[y].parent = Some(hall);
+            tree.nodes[hall].children.push(y);
+        }
+    } else {
+        let mut decades: BTreeMap<i64, Vec<usize>> = BTreeMap::new();
+        for y in years {
+            let year: i64 = tree.nodes[y].name.parse().unwrap_or(0);
+            decades.entry(year.div_euclid(10) * 10).or_default().push(y);
+        }
+        let halls: Vec<usize> = decades
+            .into_iter()
+            .map(|(d, ys)| {
+                let id = tree.nodes.len();
+                tree.nodes.push(Node::new(format!("{d} to {}", d + 9), Some(sort), None));
+                for y in ys {
+                    tree.nodes[y].parent = Some(id);
+                    tree.nodes[id].children.push(y);
+                }
+                id
+            })
+            .collect();
+        attach(tree, hall, halls, lib, 0, sort);
+    }
+}
+
+/// Hang `items` under `hall` (a new node at the end of the tree) as years
+/// and months, for a door that opens onto more pictures than one room holds.
+pub fn hang_by_month(tree: &mut Tree, lib: &Library, hall: usize, items: &[usize]) {
+    let years = by_year(tree, lib, items.iter().copied());
+    attach_years(tree, hall, years, lib);
 }
 
 /// The pictures with no GPS position: one gallery (continued as needed).
@@ -332,11 +374,36 @@ mod tests {
     }
 
     #[test]
-    fn many_years_split_into_decades() {
+    fn every_year_has_its_own_door_in_the_months_hall() {
         let v: Vec<(&str, i32, u32)> = (1990..2024).map(|y| ("x.jpg", y, 6)).collect();
         let t = build(&lib(&v));
         let m = wing(&t, Sort::Month);
-        assert_eq!(names(&t, m), ["1990s", "2000s", "2010s", "2020s"]);
+        assert_eq!(t.nodes[m].children.len(), 34, "no decade halls in between");
+        assert_eq!(names(&t, m)[0], "1990");
+        let v: Vec<(&str, i32, u32)> = (1960..2024).map(|y| ("x.jpg", y, 6)).collect();
+        let t = build(&lib(&v));
+        let m = wing(&t, Sort::Month);
+        assert_eq!(
+            names(&t, m),
+            ["1960 to 1969", "1970 to 1979", "1980 to 1989", "1990 to 1999", "2000 to 2009", "2010 to 2019", "2020 to 2029"],
+            "more than 50 years: decades, named by their years"
+        );
+        assert_eq!(names(&t, t.nodes[m].children[0])[0], "1960");
+    }
+
+    #[test]
+    fn a_map_door_with_thousands_of_pictures_opens_onto_years_and_months() {
+        let v: Vec<(&str, i32, u32)> = (0..2000).map(|i| ("x.jpg", 2015 + (i % 3), (i % 12 + 1) as u32)).collect();
+        let l = lib(&v);
+        let mut t = build(&l);
+        let hall = t.nodes.len();
+        t.nodes.push(Node::new("Lisbon", Some(Sort::Place), Some(0)));
+        let items: Vec<usize> = (0..l.media.len()).collect();
+        hang_by_month(&mut t, &l, hall, &items);
+        assert_eq!(names(&t, hall), ["2015", "2016", "2017"]);
+        let hung: usize = t.nodes[hall..].iter().map(|n| n.items.len()).sum();
+        assert_eq!(hung, 2000, "every picture hangs once");
+        assert!(t.nodes[hall..].iter().all(|n| n.items.len() <= MAX_PER_ROOM), "no room holds more than one room's worth");
     }
 
     #[test]
@@ -348,7 +415,8 @@ mod tests {
         }
         let t = build(&lib(&v));
         for n in &t.nodes {
-            assert!(n.children.len() <= MAX_DOORS, "{} has {} doors", n.name, n.children.len());
+            let most = if n.name == "Months" { MAX_YEAR_DOORS } else { MAX_DOORS };
+            assert!(n.children.len() <= most, "{} has {} doors", n.name, n.children.len());
         }
         let leaves = t.nodes.iter().filter(|n| !n.items.is_empty() && n.wing == Some(Sort::Folder)).count();
         assert_eq!(leaves, 260);

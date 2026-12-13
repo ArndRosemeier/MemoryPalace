@@ -10,8 +10,12 @@ use engine::glam::{Vec2, Vec3};
 
 pub const DOOR_W: f32 = 1.7;
 pub const DOOR_H: f32 = 2.7;
-/// Wall space a door takes, with its stone surround and breathing room.
+/// Wall kept clear of pictures round a door (its surround and sconces).
 pub const DOOR_SPACE: f32 = 3.6;
+/// Door to door along a wall: the stone surrounds with a narrow pier between
+/// (Arnd: "Doors do not need much room between them."). Door plates stay
+/// narrower (at most the door plus 0.7 m); one sconce lights each pier.
+pub const DOOR_PITCH: f32 = 3.0;
 /// Kept free at each corner.
 pub const CORNER: f32 = 0.9;
 pub const WALL_T: f32 = 0.8;
@@ -183,7 +187,12 @@ pub fn plan_room(needs: &Needs) -> Plan {
     let mut d = (w / 1.5).max(7.0);
     if needs.aspects.is_empty() {
         // A hall: room for its doors and a little more.
-        w = (doors as f32 * DOOR_SPACE * 0.5 + 6.0).max(12.0);
+        w = if doors > crate::layout::MAX_DOORS + 1 {
+            // Many doors (the hall of years): round all four walls.
+            (doors as f32 * DOOR_PITCH / 3.4 + 4.0).max(12.0)
+        } else {
+            (doors as f32 * DOOR_PITCH * 0.5 + 6.0).max(12.0)
+        };
         d = (w * 0.8).max(10.0);
     }
     let height = if needs.aspects.is_empty() {
@@ -278,7 +287,7 @@ fn place_child_doors(plan: &mut Plan, n: usize, back: bool) -> bool {
             }
             let len = plan.edge_len(e);
             let taken = per_edge[e] + usize::from(back && e == 0);
-            let cap = ((len - 2.0 * CORNER) / DOOR_SPACE).floor() as usize;
+            let cap = ((len - 2.0 * CORNER) / DOOR_PITCH).floor() as usize;
             if taken < cap {
                 per_edge[e] += 1;
                 left -= 1;
@@ -299,7 +308,7 @@ fn place_child_doors(plan: &mut Plan, n: usize, back: bool) -> bool {
             // Around the back door at the middle: alternate left and right.
             for j in 0..k {
                 let side = if j % 2 == 0 { -1.0 } else { 1.0 };
-                let step = (j / 2 + 1) as f32 * DOOR_SPACE;
+                let step = (j / 2 + 1) as f32 * DOOR_PITCH;
                 plan.doors.push(Door { edge: 0, at: len * 0.5 + side * step });
             }
         } else {
@@ -453,6 +462,14 @@ mod tests {
         }
     }
 
+    #[test]
+    fn the_hall_of_years_holds_every_year_and_fits_its_cell() {
+        let p = plan_room(&Needs { aspects: &[], child_doors: crate::layout::MAX_YEAR_DOORS, has_back_door: true });
+        assert_eq!(p.doors.len(), crate::layout::MAX_YEAR_DOORS + 1);
+        let (lo, hi) = p.floor.iter().fold((Vec2::splat(f32::MAX), Vec2::splat(f32::MIN)), |(lo, hi), q| (lo.min(*q), hi.max(*q)));
+        assert!((hi - lo).max_element() < 120.0, "hall is {} m", hi - lo);
+    }
+
     fn overlaps(a: &Hung, b: &Hung) -> bool {
         let pa = Vec2::new(a.center.x, a.center.z);
         let pb = Vec2::new(b.center.x, b.center.z);
@@ -484,7 +501,7 @@ mod tests {
             for (i, a) in p.doors.iter().enumerate() {
                 for b in &p.doors[i + 1..] {
                     if a.edge == b.edge {
-                        assert!((a.at - b.at).abs() >= DOOR_SPACE - 1e-3);
+                        assert!((a.at - b.at).abs() >= DOOR_PITCH - 1e-3);
                     }
                 }
                 assert!(a.at >= CORNER && a.at <= p.edge_len(a.edge) - CORNER);
@@ -570,7 +587,15 @@ impl Plan {
             let (a, _) = self.edge(door.edge);
             let (d, n) = self.edge_frame(door.edge);
             for side in [-1.0f32, 1.0] {
-                let at = door.at + side * (DOOR_W * 0.5 + 0.75);
+                let mut at = door.at + side * (DOOR_W * 0.5 + 0.75);
+                // A neighbour door close by: one sconce on the pier between.
+                if let Some(o) = self.doors.iter().find(|o| o.edge == door.edge && (o.at - door.at) * side > 0.0 && (o.at - door.at).abs() < DOOR_SPACE) {
+                    if side > 0.0 {
+                        at = (o.at + door.at) * 0.5;
+                    } else {
+                        continue; // the door on that side places it
+                    }
+                }
                 if at > 0.4 && at < self.edge_len(door.edge) - 0.4 {
                     spots.push((a + d * at, n));
                 }
