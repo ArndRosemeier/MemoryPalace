@@ -50,7 +50,7 @@ jobs:
         env: { PALACE_BLANK: "1", ENGINE_DIR: "${{ github.workspace }}/Engine", FRAMES: "240" }
         run: |
           mkdir -p shots
-          for v in default ENGINE_TEXTURE_ARRAYS=0 ENGINE_PARTIAL_TABLE=0 ENGINE_GPU_SCENE=0 ENGINE_MULTI_DRAW=0; do
+          for v in ENGINE_TEXTURE_COMPRESSION=0 ENGINE_OCCLUSION=0 ENGINE_PORTAL_OCCLUSION=0 ENGINE_GPU_SHADOWS=0 ENGINE_CONTACT_SHADOWS=0 ENGINE_MSAA=1 ENGINE_TAA=0; do
             rm -rf cache
             if [ $v = default ]; then e=; else e=$v; fi
             env $e bash memorypalace/tools/shoot_views.sh "$PWD/media" "$PWD/cache" "$PWD/tmpshots" gallery
