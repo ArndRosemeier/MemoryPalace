@@ -34,6 +34,7 @@
 | `machine::tests::levers_keep_settings_in_range_and_fractions_span_the_scale` | the settings machine's levers stay in range |
 | `palace::rug_tests::a_big_room_gets_a_capped_number_of_real_lamps` | 160 pictures get at most 24 real lamps; a small room keeps one per picture |
 | `version::tests::the_changelog_starts_with_a_version_and_every_entry_has_notes` | the version under the medallion and What's new read from CHANGELOG.md |
+| `wallmap::tests::a_pin_splits_into_several_as_the_map_zooms_in` | one pin for two towns on the whole wall, two pins zoomed in, counts kept, none outside the window |
 | `wallmap::tests::a_crop_takes_the_right_pixels` | wall map tiles are cut from the right part of the painted map |
 | `worldmap::tests::towns_are_named_only_closer_in_and_their_names_never_overlap` | no town names on the whole wall, capitals once zoomed in, no two names on top of each other |
 | `plan::tests::the_round_hall_holds_its_doors_and_is_counter_clockwise` | the map hall's shape |

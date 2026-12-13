@@ -129,6 +129,9 @@ impl MapRoom {
         // Start over the pictures: the area that holds them all.
         self.area = scripted_area().or_else(|| start_area(&self.points));
         self.view = self.area.map_or(MapView::world(), view_for);
+        if let Some(w) = &mut self.wall {
+            w.set_points(self.points.iter().map(|p| p.1).collect());
+        }
     }
 
     pub fn clear(&mut self, world: &mut World) {
@@ -239,6 +242,7 @@ impl MapRoom {
                 self.wall = WallMap::raise(world, self.map.clone(), self.places.clone(), &room.plan, room.origin)?;
                 if let Some(w) = &mut self.wall {
                     w.mark(world, self.area)?;
+                    w.set_points(self.points.iter().map(|p| p.1).collect());
                 }
             }
         }
@@ -281,8 +285,20 @@ impl MapRoom {
             } else {
                 self.wheel = 0.0;
             }
+            // A pin: its pictures, on hover, and laid on the floor on a click.
+            let pin = if self.drag.is_none() { self.wall.as_ref().and_then(|w| w.pin_hit(o, d)).cloned() } else { None };
+            if let Some(c) = &pin {
+                let what = if c.count == 1 { "1 picture".to_string() } else { format!("{} pictures", c.count) };
+                crate::console::show_tip(frame.ui.ctx(), &format!("{what} here\nClick to lay them on the floor"));
+            }
             if frame.input.mouse_clicked(MouseButton::Left) {
-                if let Some(h) = &hit {
+                if let Some(c) = &pin {
+                    // The pictures' box with a margin round it, never tiny.
+                    let pad = ((c.hi - c.lo) * 0.25).max(DVec2::splat(0.002));
+                    self.close_door(world, palace);
+                    self.select(world, (c.lo - pad, c.hi + pad))?;
+                    on_wall = true;
+                } else if let Some(h) = &hit {
                     self.drag = Some((h.at, h.at));
                     on_wall = true;
                 }

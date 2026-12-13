@@ -100,6 +100,71 @@ pub struct WallMap {
     fixed: Vec<EntityId>,
     lamps: Vec<LampId>,
     marks: Vec<EntityId>,
+    /// The pictures' places (map units), their pins, and whether the pins
+    /// must be laid out again (new points or a zoom).
+    points: Vec<DVec2>,
+    pins: Vec<Cluster>,
+    pin_entity: Option<EntityId>,
+    pins_dirty: bool,
+}
+
+/// A pin on the wall map: pictures taken close together at this zoom.
+#[derive(Clone, Debug)]
+pub struct Cluster {
+    /// The pictures' middle, and their box (map units).
+    pub at: DVec2,
+    pub lo: DVec2,
+    pub hi: DVec2,
+    pub count: usize,
+}
+
+/// About this far apart (metres on the wall) pins stand at the most; a
+/// pin splits into several as the map zooms in (Arnd).
+const PIN_CELL_M: f32 = 0.45;
+/// How far a pin's head stands off the map.
+const PIN_OUT: f32 = 0.1;
+
+/// The pins for `points` in the window from `corner`, `span` big (map
+/// units), at `unit` map units per metre. Points go into square cells of a
+/// fixed grid, a power of two in size, so the cells of a closer zoom lie
+/// inside those of a farther one: a pin splits, it never jumps. Pins that
+/// still end up close are merged, the bigger keeping its place.
+pub fn clusters(points: &[DVec2], corner: DVec2, span: DVec2, unit: f64) -> Vec<Cluster> {
+    let level = (1.0 / (PIN_CELL_M as f64 * unit)).log2().floor().clamp(0.0, 40.0);
+    let cell = 0.5f64.powf(level);
+    let mut cells: HashMap<(i64, i64), Cluster> = HashMap::new();
+    for &p in points {
+        let d = p - corner;
+        if d.x < 0.0 || d.y < 0.0 || d.x > span.x || d.y > span.y {
+            continue;
+        }
+        let key = ((p.x / cell).floor() as i64, (p.y / cell).floor() as i64);
+        let c = cells.entry(key).or_insert(Cluster { at: DVec2::ZERO, lo: p, hi: p, count: 0 });
+        c.at += p;
+        c.lo = c.lo.min(p);
+        c.hi = c.hi.max(p);
+        c.count += 1;
+    }
+    let mut list: Vec<Cluster> = cells
+        .into_values()
+        .map(|mut c| {
+            c.at /= c.count as f64;
+            c
+        })
+        .collect();
+    list.sort_by(|a, b| b.count.cmp(&a.count).then(a.at.x.total_cmp(&b.at.x)).then(a.at.y.total_cmp(&b.at.y)));
+    let near = PIN_CELL_M as f64 * 0.55 * unit;
+    let mut out: Vec<Cluster> = Vec::new();
+    for c in list {
+        if let Some(big) = out.iter_mut().find(|b| b.at.distance(c.at) < near) {
+            big.lo = big.lo.min(c.lo);
+            big.hi = big.hi.max(c.hi);
+            big.count += c.count;
+        } else {
+            out.push(c);
+        }
+    }
+    out
 }
 
 /// Where a ray met the map: the map point and how far along the ray.
@@ -183,6 +248,10 @@ impl WallMap {
             fixed: Vec::new(),
             lamps: Vec::new(),
             marks: Vec::new(),
+            points: Vec::new(),
+            pins: Vec::new(),
+            pin_entity: None,
+            pins_dirty: false,
         };
         for p in 0..wall.panels.len() {
             let (t0, len) = (wall.panels[p].t0, wall.panels[p].len);
@@ -204,7 +273,7 @@ impl WallMap {
     }
 
     pub fn clear(&mut self, world: &mut World) {
-        for e in self.fixed.drain(..).chain(self.marks.drain(..)).chain(self.tiles.iter_mut().filter_map(|t| t.entity.take())) {
+        for e in self.fixed.drain(..).chain(self.marks.drain(..)).chain(self.pin_entity.take()).chain(self.tiles.iter_mut().filter_map(|t| t.entity.take())) {
             world.despawn(e);
         }
         for l in self.lamps.drain(..) {
@@ -321,6 +390,7 @@ impl WallMap {
         self.repaint_in = Some(SETTLE);
         self.job = None;
         self.preview_due = true;
+        self.pins_dirty = true;
     }
 
     /// Zoom by `factor` round a map point that is on the wall now.
@@ -376,6 +446,9 @@ impl WallMap {
     pub fn frame(&mut self, world: &mut World, eye: Vec3, dt: f32) -> EngineResult<()> {
         if std::mem::take(&mut self.preview_due) {
             self.preview(world)?;
+        }
+        if std::mem::take(&mut self.pins_dirty) {
+            self.lay_pins(world)?;
         }
         if let Some((generation, job)) = &self.base_job {
             if let Some(result) = job.poll() {
@@ -526,6 +599,65 @@ impl WallMap {
 
     /// Show the marked area (map units, any two corners): a gilt outline
     /// None takes it away.
+    /// The places of the pictures to pin (map units).
+    pub fn set_points(&mut self, points: Vec<DVec2>) {
+        self.points = points;
+        self.pins_dirty = true;
+    }
+
+    /// Pins for the view now: a red enamel head on a brass collar and a
+    /// steel needle, bigger for more pictures. All in one mesh.
+    fn lay_pins(&mut self, world: &mut World) -> EngineResult<()> {
+        let (corner, span, _) = self.window();
+        self.pins = clusters(&self.points, corner, span, self.unit);
+        if let Some(e) = self.pin_entity.take() {
+            world.despawn(e);
+        }
+        let mut m = Mesh::new();
+        let mut any = false;
+        for c in &self.pins {
+            let (t, v) = self.to_wall(c.at);
+            if t < 0.02 || v < 0.02 || t > self.length - 0.02 || v > self.height - 0.02 {
+                continue;
+            }
+            let n = self.panels[self.panel_at(t)].normal;
+            let r = pin_radius(c.count);
+            let foot = self.point(t, v, -0.005);
+            m.append_translated(&Shape::cylinder(foot + n * (PIN_OUT * 0.5), n, 0.007, PIN_OUT, 8, rgb(150, 150, 156))?, Vec3::ZERO)?;
+            m.append_translated(&Shape::cylinder(foot + n * (PIN_OUT - 0.004), n, r * 0.75, 0.008, 16, rgb(190, 146, 68))?, Vec3::ZERO)?;
+            m.append_translated(&Shape::ball(foot + n * (PIN_OUT + r * 0.8), r, rgb(168, 30, 24))?, Vec3::ZERO)?;
+            any = true;
+        }
+        if any {
+            m.set_surface_material(SurfaceMaterial { roughness: 0.3, metallic: 0.35, ..SurfaceMaterial::default() });
+            let e = world.place(m, Place::new(0.0, 0.0, 0.0))?;
+            world.set_name(e, "wall map pins");
+            self.pin_entity = Some(e);
+        }
+        Ok(())
+    }
+
+    /// The pin a ray from the eye points at, if any.
+    pub fn pin_hit(&self, origin: Vec3, dir: Vec3) -> Option<&Cluster> {
+        let mut best: Option<(f32, &Cluster)> = None;
+        for c in &self.pins {
+            let (t, v) = self.to_wall(c.at);
+            if t < 0.02 || v < 0.02 || t > self.length - 0.02 || v > self.height - 0.02 {
+                continue;
+            }
+            let r = pin_radius(c.count) + 0.02;
+            let centre = self.point(t, v, PIN_OUT);
+            let along = (centre - origin).dot(dir);
+            if along <= 0.0 || (origin + dir * along).distance(centre) > r.max(0.05) {
+                continue;
+            }
+            if best.is_none_or(|b| along < b.0) {
+                best = Some((along, c));
+            }
+        }
+        best.map(|b| b.1)
+    }
+
     pub fn mark(&mut self, world: &mut World, area: Option<(DVec2, DVec2)>) -> EngineResult<()> {
         for e in self.marks.drain(..) {
             world.despawn(e);
@@ -596,6 +728,12 @@ fn bilinear(pic: &Picture, x: f64, y: f64) -> [u8; 4] {
     out
 }
 
+/// A pin head's radius for `count` pictures: 4.5 cm for one, up to 11 cm,
+/// so a pin is seen from across the hall.
+fn pin_radius(count: usize) -> f32 {
+    (0.045 + 0.022 * (count.max(1) as f32).log10()).min(0.11)
+}
+
 fn crop(p: &Picture, x: u32, y: u32, w: u32, h: u32) -> Picture {
     let (w, h) = (w.min(p.w.saturating_sub(x)).max(1), h.min(p.h.saturating_sub(y)).max(1));
     let mut rgba = Vec::with_capacity((w * h * 4) as usize);
@@ -610,6 +748,25 @@ fn crop(p: &Picture, x: u32, y: u32, w: u32, h: u32) -> Picture {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_pin_splits_into_several_as_the_map_zooms_in() {
+        // Two towns 0.002 map units apart (about 80 km), 30 and 10 pictures.
+        let mut pts = vec![DVec2::new(0.5, 0.4); 30];
+        pts.extend(vec![DVec2::new(0.502, 0.4); 10]);
+        let world = DVec2::new(1.0, 1.0);
+        // The whole world on 20 m: one pin with all 40.
+        let far = clusters(&pts, DVec2::ZERO, world, 1.0 / 20.0);
+        assert_eq!(far.len(), 1);
+        assert_eq!(far[0].count, 40);
+        // 1000 m to the world: the towns are 2 m apart, two pins.
+        let near = clusters(&pts, DVec2::new(0.49, 0.39), DVec2::splat(0.02), 1.0 / 1000.0);
+        let mut counts: Vec<usize> = near.iter().map(|c| c.count).collect();
+        counts.sort();
+        assert_eq!(counts, vec![10, 30]);
+        // Out of the window: no pins.
+        assert!(clusters(&pts, DVec2::new(0.0, 0.0), DVec2::splat(0.1), 1.0 / 1000.0).is_empty());
+    }
 
     #[test]
     fn a_crop_takes_the_right_pixels() {
