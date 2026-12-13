@@ -1,18 +1,21 @@
-//! The Places wing's round map hall: the world inlaid in the floor, the
-//! mouse wheel zooming it round the visitor's feet, and granite obelisks
+//! The Places wing's round map hall: a world map on the wall (`wallmap.rs`),
+//! where the visitor drags out an area with the mouse; that area is laid
+//! on the floor, finely painted, and granite obelisks
 //! standing where pictures were taken. An obelisk is a door: click it and it
 //! opens into a gallery of its pictures (`Palace::open_side`).
 //!
 //! Doors come from `geo::doors` (spatial closeness only, fixed nested
-//! cells): zoomed out one obelisk may hold a continent, zoomed in a street.
-//! When the door set changes, obelisks that are gone sink into the floor and
-//! new ones rise; the ones that stay slide with the map.
+//! cells), for the pictures inside the marked area: a big area's obelisk
+//! may hold a country, a small one's a street. When the area changes,
+//! obelisks that are gone sink into the floor and new ones rise.
+//! (The mouse wheel zoom came first; Arnd found it too clunky.)
 //!
 //! The floor picture is painted in the background (`worldmap.rs`); while a
 //! new one is painted the last one is scaled and moved to match the view.
 
 use crate::geo::{self, MapDoor, MapView};
 use crate::palace::Palace;
+use crate::wallmap::WallMap;
 use crate::worldmap::WorldMap;
 use engine::glam::{DVec2, Vec2};
 use engine::parallel::Job;
@@ -27,9 +30,9 @@ pub const MAP_R: f32 = crate::plan::MAP_HALL_R - 0.55;
 /// Obelisks stand at least this far inside the rim.
 const DOOR_R: f32 = MAP_R - 1.9;
 /// Pixels across the floor picture.
-const PAINT_PX: u32 = 1536;
-/// Zoom per wheel notch.
-const ZOOM_STEP: f64 = 0.5;
+const PAINT_PX: u32 = 2560;
+/// The smallest area one can mark, map units (about 300 m).
+const MIN_AREA: f64 = 1e-5;
 /// The obelisk's footprint half sizes (local x, z) and the doorway.
 const HALF: (f32, f32) = (1.45, 1.0);
 const DOORWAY_HALF: f32 = 0.85;
@@ -64,7 +67,11 @@ pub struct MapRoom {
     /// The hall it is set up in (node) and its middle.
     hall: Option<(usize, Vec3)>,
     view: MapView,
-    target_zoom: f64,
+    /// The marked area (map units: low and high corners), and the one
+    /// being dragged out on the wall map.
+    area: Option<(DVec2, DVec2)>,
+    drag: Option<(DVec2, DVec2)>,
+    wall: Option<WallMap>,
     points: Vec<(usize, DVec2)>,
     places: crate::places::Places,
     /// The town each picture is named after, by library index.
@@ -79,9 +86,10 @@ pub struct MapRoom {
     obelisks: Vec<Obelisk>,
     /// The level the door set was made for, and the view.
     doors_for: Option<(u32, DVec2)>,
-    wheel: f32,
     /// Index of the obelisk whose door is open.
     opened: Option<usize>,
+    /// Where the hall stood when `PALACE_MAP_TRIP` set out.
+    trip: Option<Vec3>,
 }
 
 impl MapRoom {
@@ -92,7 +100,9 @@ impl MapRoom {
             leaf: Model::load_scene_bytes(DOOR_GLB)?,
             hall: None,
             view: MapView::world(),
-            target_zoom: 0.0,
+            area: None,
+            drag: None,
+            wall: None,
             points: Vec::new(),
             places: crate::places::Places::load()?,
             town_of: Vec::new(),
@@ -101,8 +111,8 @@ impl MapRoom {
             painting: None,
             obelisks: Vec::new(),
             doors_for: None,
-            wheel: 0.0,
             opened: None,
+            trip: None,
             lamps: Vec::new(),
             ghost: None,
         })
@@ -113,9 +123,9 @@ impl MapRoom {
         self.points = palace.lib.media.iter().enumerate().filter_map(|(i, m)| m.gps.map(|(la, lo)| (i, geo::project(la, lo)))).collect();
         self.town_of = palace.lib.media.iter().map(|m| m.gps.and_then(|(la, lo)| self.places.nearest(la, lo))).collect();
         self.doors_for = None;
-        // Start over the pictures: centred on their middle, zoomed to hold them.
-        self.view = start_view(&self.points);
-        self.target_zoom = self.view.zoom;
+        // Start over the pictures: the area that holds them all.
+        self.area = scripted_area().or_else(|| start_area(&self.points));
+        self.view = self.area.map_or(MapView::world(), view_for);
     }
 
     pub fn clear(&mut self, world: &mut World) {
@@ -128,6 +138,10 @@ impl MapRoom {
         for l in self.lamps.drain(..) {
             world.remove_lamp(l);
         }
+        if let Some(mut w) = self.wall.take() {
+            w.clear(world);
+        }
+        self.drag = None;
         for o in self.obelisks.drain(..) {
             for e in o.parts.into_iter().chain(o.leaf) {
                 world.despawn(e);
@@ -215,34 +229,56 @@ impl MapRoom {
         if here != self.hall {
             self.clear(world);
             self.hall = here;
-            if here.is_some() {
+            if let Some((n, _)) = here {
                 self.raise_rim(world)?;
                 self.start_painting();
+                let room = &palace.rooms[&n];
+                self.wall = WallMap::raise(world, self.map.clone(), &room.plan, room.origin)?;
+                if let Some(w) = &mut self.wall {
+                    w.mark(world, self.area)?;
+                }
             }
         }
         let Some((node, _)) = self.hall else { return Ok(()) };
         let in_hall = palace.current == node;
         let feet_f = self.floor_of(feet);
 
-        // The wheel zooms round the feet (closing an open door first).
+        if let Some(w) = &mut self.wall {
+            w.frame(world, feet + Vec3::Y * 1.6)?;
+        }
+        // Click and drag on the wall map marks an area; on release it is
+        // laid on the floor (closing an open door first).
+        let mut on_wall = false;
         if in_hall && free {
-            self.wheel += frame.ui.ctx().input(|i| i.raw_scroll_delta.y);
-            while self.wheel.abs() >= crate::editor::NOTCH {
-                let up = self.wheel > 0.0;
-                self.wheel -= crate::editor::NOTCH * self.wheel.signum();
-                self.close_door(world, palace);
-                self.target_zoom = (self.target_zoom + if up { ZOOM_STEP } else { -ZOOM_STEP }).clamp(geo::MIN_ZOOM, geo::MAX_ZOOM);
+            let (o, d) = world.cursor_ray(frame);
+            let hit = self.wall.as_ref().and_then(|w| w.hit(o, d)).filter(|h| h.distance < 30.0);
+            if frame.input.mouse_clicked(MouseButton::Left) {
+                if let Some(h) = &hit {
+                    self.drag = Some((h.at, h.at));
+                    on_wall = true;
+                }
             }
-        } else {
-            self.wheel = 0.0;
-        }
-        if let Some(z) = scripted_zoom() {
-            self.target_zoom = z;
-        }
-        if (self.target_zoom - self.view.zoom).abs() > 1e-4 {
-            let z = self.view.zoom + (self.target_zoom - self.view.zoom) * (1.0 - (-frame.dt as f64 * 6.0).exp());
-            let z = if (self.target_zoom - z).abs() < 0.002 { self.target_zoom } else { z };
-            self.view.zoom_about(feet_f, z);
+            if let Some((a, b)) = self.drag {
+                on_wall = true;
+                let b = hit.map_or(b, |h| h.at);
+                self.drag = Some((a, b));
+                if !frame.input.mouse_down(MouseButton::Left) {
+                    self.drag = None;
+                    let (lo, hi) = (a.min(b), a.max(b));
+                    if (hi - lo).min_element() >= MIN_AREA {
+                        self.close_door(world, palace);
+                        self.select(world, (lo, hi))?;
+                    } else if let Some(w) = &mut self.wall {
+                        w.mark(world, self.area)?;
+                    }
+                } else if let Some(w) = &mut self.wall {
+                    w.mark(world, Some((a, b)))?;
+                }
+            }
+        } else if self.drag.take().is_some() {
+            if let Some(w) = &mut self.wall {
+                w.mark(world, self.area)?;
+            }
         }
 
         // A new floor picture when the painted one no longer fits the view.
@@ -254,20 +290,16 @@ impl MapRoom {
                 self.lay_disc(world, pic, v)?;
             }
         }
-        let stale =
-            self.disc.as_ref().is_none_or(|(_, v)| (v.zoom - self.view.zoom).abs() > 0.05 || v.centre.distance(self.view.centre) * self.view.scale() > 0.5);
-        if stale && self.painting.is_none() {
+        let stale = self.disc.as_ref().is_none_or(|(_, v)| *v != self.view) && self.painting.as_ref().is_none_or(|(_, v)| *v != self.view);
+        if stale {
             self.start_painting();
         }
         self.place_disc(world)?;
 
-        // Doors: made again when the level changes or the map moved under them.
-        let level = self.view.level();
-        let settled = (self.target_zoom - self.view.zoom).abs() < 0.01;
-        let moved = self.doors_for.is_none_or(|(l, c)| l != level || (settled && c.distance(self.view.centre) * self.view.scale() > 1.0));
-        if moved && (settled || self.doors_for.is_none_or(|(l, _)| l != level)) {
-            self.doors_for = Some((level, self.view.centre));
-            let doors = geo::doors(&self.points, &self.view, DOOR_R);
+        // Doors: made again when the marked area changes.
+        if self.doors_for.is_none() {
+            self.doors_for = Some((self.view.level(), self.view.centre));
+            let doors = geo::doors(&self.inside(), &self.view, DOOR_R);
             self.update_doors(world, doors, feet_f)?;
         }
         self.step_obelisks(world, frame.dt)?;
@@ -282,8 +314,29 @@ impl MapRoom {
                 self.open_door(world, palace, node, k)?;
             }
         }
+        // PALACE_MAP_TRIP=1 (verify runs, with PALACE_MAP_OPEN=1 on a door of
+        // a few hundred pictures): go two rooms deep behind the open door and
+        // back; the hall must still stand where it stood, with its door.
+        if std::env::var("PALACE_MAP_TRIP").as_deref() == Ok("1") {
+            if let Some(first) = palace.side_first {
+                let at = *self.trip.get_or_insert(palace.rooms[&node].origin);
+                let deep = palace.tree.nodes[first].children.first().copied().unwrap_or(first);
+                let step = |t: f32| frame.time > t && frame.time - frame.dt <= t;
+                if step(4.0) {
+                    palace.ensure_around(world, deep)?;
+                } else if step(6.0) {
+                    palace.ensure_around(world, first)?;
+                } else if step(8.0) {
+                    palace.ensure_around(world, node)?;
+                }
+                if frame.time > 8.5 {
+                    let still = palace.rooms.get(&node).is_some_and(|r| r.origin == at && r.doors.iter().any(|d| d.target == first));
+                    world.check("the map hall stays standing behind its door", still && !self.lamps.is_empty());
+                }
+            }
+        }
         // A click on an obelisk opens it.
-        if in_hall && free && frame.input.mouse_clicked(MouseButton::Left) {
+        if in_hall && free && !on_wall && frame.input.mouse_clicked(MouseButton::Left) {
             let (o, d) = world.cursor_ray(frame);
             if let Some(k) = self.pick(o, d) {
                 if self.opened != Some(k) {
@@ -435,7 +488,7 @@ impl MapRoom {
             self.obelisks.push(Obelisk { door: MapDoor { floor, ..d }, floor, yaw, parts, leaf, rise: 0.0, alive: true, open: 0.0 });
         }
         // The rest of the old set, not found again, sink.
-        let current: Vec<String> = geo::doors(&self.points, &self.view, DOOR_R).into_iter().map(|d| d.key).collect();
+        let current: Vec<String> = geo::doors(&self.inside(), &self.view, DOOR_R).into_iter().map(|d| d.key).collect();
         for (k, o) in self.obelisks.iter_mut().enumerate() {
             if o.alive && !current.contains(&o.door.key) && self.opened != Some(k) {
                 o.alive = false;
@@ -534,6 +587,26 @@ impl MapRoom {
         Ok(())
     }
 
+    /// The pictures inside the marked area (all of them when none is).
+    fn inside(&self) -> Vec<(usize, DVec2)> {
+        match self.area {
+            Some((lo, hi)) => self.points.iter().copied().filter(|&(_, p)| p.cmpge(lo).all() && p.cmple(hi).all()).collect(),
+            None => self.points.clone(),
+        }
+    }
+
+    /// Lay `area` on the floor: the view, the gilt mark on the wall, and
+    /// a new door set (made next frame).
+    fn select(&mut self, world: &mut World, area: (DVec2, DVec2)) -> EngineResult<()> {
+        self.area = Some(area);
+        self.view = view_for(area);
+        self.doors_for = None;
+        if let Some(w) = &mut self.wall {
+            w.mark(world, self.area)?;
+        }
+        Ok(())
+    }
+
     fn close_door(&mut self, world: &mut World, palace: &mut Palace) {
         if self.opened.is_some() && palace.close_side(world) {
             self.opened = None;
@@ -541,28 +614,35 @@ impl MapRoom {
     }
 }
 
-/// The view a library's map starts at: over the middle of its places,
-/// zoomed so they fit inside the doors' circle.
-pub fn start_view(points: &[(usize, DVec2)]) -> MapView {
-    let mut v = MapView::world();
+/// The area a library's map starts with: the box round its places, with
+/// a margin (at least about 50 km across).
+pub fn start_area(points: &[(usize, DVec2)]) -> Option<(DVec2, DVec2)> {
     if points.is_empty() {
-        return v;
+        return None;
     }
     let (mut lo, mut hi) = (DVec2::splat(f64::MAX), DVec2::splat(f64::MIN));
     for &(_, p) in points {
         lo = lo.min(p);
         hi = hi.max(p);
     }
-    v.centre = (lo + hi) * 0.5;
-    let span = (hi - lo).max_element().max(1e-6);
-    let fit = (2.0 * DOOR_R as f64 / geo::WORLD_M / span).log2();
-    v.zoom = fit.floor().clamp(geo::MIN_ZOOM, geo::MAX_ZOOM);
-    v
+    let pad = DVec2::splat(((hi - lo).max_element() * 0.08).max(0.001));
+    Some((lo - pad, hi + pad))
 }
 
-/// `PALACE_MAP_ZOOM`: a zoom for verify runs (no wheel there).
-fn scripted_zoom() -> Option<f64> {
-    std::env::var("PALACE_MAP_ZOOM").ok().and_then(|v| v.parse().ok())
+/// The floor view of an area: over its middle, zoomed so its corners lie
+/// inside the doors' circle.
+pub fn view_for((lo, hi): (DVec2, DVec2)) -> MapView {
+    let half_diag = ((hi - lo) * 0.5).length().max(1e-7);
+    let zoom = (DOOR_R as f64 / (half_diag * geo::WORLD_M)).log2();
+    MapView { centre: (lo + hi) * 0.5, zoom: zoom.clamp(geo::MIN_ZOOM, geo::MAX_ZOOM) }
+}
+
+/// `PALACE_MAP_SELECT=lon0,lat0,lon1,lat1`: an area for verify runs (no mouse there).
+fn scripted_area() -> Option<(DVec2, DVec2)> {
+    let v: Vec<f64> = std::env::var("PALACE_MAP_SELECT").ok()?.split(',').filter_map(|x| x.trim().parse().ok()).collect();
+    let [lon0, lat0, lon1, lat1] = v[..] else { return None };
+    let (a, b) = (geo::project(lat0, lon0), geo::project(lat1, lon1));
+    Some((a.min(b), a.max(b)))
 }
 
 fn smooth(t: f32) -> f32 {
@@ -585,9 +665,9 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_start_view_holds_every_place() {
+    fn the_start_area_holds_every_place_inside_the_doors_circle() {
         let pts: Vec<(usize, DVec2)> = [(38.7, -9.1), (52.5, 13.4), (48.1, 11.6)].iter().enumerate().map(|(i, &(la, lo))| (i, geo::project(la, lo))).collect();
-        let v = start_view(&pts);
+        let v = view_for(start_area(&pts).unwrap());
         for &(_, p) in &pts {
             assert!(v.to_floor(p).length() <= DOOR_R + 1e-3, "{:?}", v.to_floor(p));
         }

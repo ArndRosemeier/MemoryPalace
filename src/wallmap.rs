@@ -1,0 +1,418 @@
+//! The wall map of the Places hall: the world (80° N to 60° S) on two
+//! panels hung on two neighbouring walls, in brass frames. It is cut into
+//! tiles; the tiles near the visitor are painted again, finer, while they
+//! stand close (level of detail), from the 1:10m outlines up close.
+//!
+//! Click and drag on it to mark an area: a gilt frame shows it, and on
+//! release `maproom.rs` lays that area on the floor.
+
+use std::sync::Arc;
+
+use engine::glam::DVec2;
+use engine::parallel::Job;
+use engine::prelude::*;
+
+use crate::engrave::Picture;
+use crate::geo::project;
+use crate::plan::Plan;
+use crate::worldmap::WorldMap;
+
+/// The map's top and bottom latitudes.
+const TOP_LAT: f64 = 80.0;
+const BOTTOM_LAT: f64 = -60.0;
+/// The panels' face stands this far off the wall (clear of the panelling).
+const INSET: f32 = 0.16;
+/// The map's lower edge above the floor.
+const BOTTOM: f32 = 1.25;
+/// Kept free at the map's two outer ends, and the cut at the fold.
+const END_MARGIN: f32 = 0.35;
+const FOLD_CUT: f32 = 0.04;
+/// About this big a tile (metres).
+const TILE: f32 = 0.66;
+/// Pixels per metre: the whole map, and tiles close by.
+const BASE_PPM: f32 = 210.0;
+const NEAR_PPM: [(f32, f32); 2] = [(2.4, 1500.0), (5.0, 700.0)];
+
+struct Panel {
+    /// Lower left corner of the map on this panel (world), and its axes.
+    start: Vec3,
+    dir: Vec3,
+    normal: Vec3,
+    /// Where this panel starts along the whole map (metres), and its length.
+    t0: f32,
+    len: f32,
+}
+
+struct Tile {
+    panel: usize,
+    /// Along the map (metres from its left end) and down from its top.
+    t: (f32, f32),
+    v: (f32, f32),
+    entity: Option<EntityId>,
+    /// Pixels per metre it is painted at now.
+    ppm: f32,
+    base: Option<Picture>,
+}
+
+pub struct WallMap {
+    map: Arc<WorldMap>,
+    panels: Vec<Panel>,
+    /// Whole map length and height (metres).
+    length: f32,
+    height: f32,
+    tiles: Vec<Tile>,
+    base_job: Option<Job<Picture>>,
+    /// A tile being painted finer: (tile, ppm, job).
+    job: Option<(usize, f32, Job<Picture>)>,
+    fixed: Vec<EntityId>,
+    lamps: Vec<LampId>,
+    marks: Vec<EntityId>,
+}
+
+/// Where a ray met the map: the map point and how far along the ray.
+pub struct Hit {
+    pub at: DVec2,
+    pub distance: f32,
+}
+
+fn y_top() -> f64 {
+    project(TOP_LAT, 0.0).y
+}
+fn y_bottom() -> f64 {
+    project(BOTTOM_LAT, 0.0).y
+}
+
+impl WallMap {
+    /// Hang the map on the two neighbouring walls of `plan` (a room at
+    /// `origin`) that are free of doors, seen from the hall's middle.
+    pub fn raise(world: &mut World, map: Arc<WorldMap>, plan: &Plan, origin: Vec3) -> EngineResult<Option<WallMap>> {
+        let n = plan.floor.len();
+        let busy = |e: usize| plan.doors.iter().any(|d| d.edge == e % n);
+        let Some(first) = [n / 4, 3 * n / 4, n / 4 - 1, 3 * n / 4 - 1].into_iter().find(|&e| !busy(e) && !busy(e + 1)) else {
+            return Ok(None);
+        };
+        let (lo, hi) = plan.floor.iter().fold((Vec2::splat(f32::MAX), Vec2::splat(f32::MIN)), |(lo, hi), p| (lo.min(*p), hi.max(*p)));
+        let centre = (lo + hi) * 0.5;
+        // The shared corner, and the viewer's right when facing it.
+        let fold = plan.floor[(first + 1) % n];
+        let face = (fold - centre).normalize();
+        let right = Vec2::new(-face.y, face.x);
+        let mut edges = [first, (first + 1) % n];
+        let mid = |e: usize| {
+            let (a, b) = plan.edge(e);
+            (a + b) * 0.5
+        };
+        edges.sort_by(|&a, &b| ((mid(a) - centre).dot(right)).total_cmp(&(mid(b) - centre).dot(right)));
+        let mut panels = Vec::new();
+        let mut t = 0.0;
+        for (k, &e) in edges.iter().enumerate() {
+            let (a, b) = plan.edge(e);
+            let (d, nrm) = plan.edge_frame(e);
+            // Left to right as the visitor sees it.
+            let (l, r, dir) = if d.dot(right) > 0.0 { (a, b, d) } else { (b, a, -d) };
+            let (l, r) = (l + nrm * INSET, r + nrm * INSET);
+            let (cut_l, cut_r) = if k == 0 { (END_MARGIN, FOLD_CUT) } else { (FOLD_CUT, END_MARGIN) };
+            let start = l + dir * cut_l;
+            let len = (r - l).length() - cut_l - cut_r;
+            if k == 1 {
+                t += 2.0 * FOLD_CUT;
+            }
+            panels.push(Panel {
+                start: origin + Vec3::new(start.x, BOTTOM, start.y),
+                dir: Vec3::new(dir.x, 0.0, dir.y),
+                normal: Vec3::new(nrm.x, 0.0, nrm.y),
+                t0: t,
+                len,
+            });
+            t += len;
+        }
+        let length = t;
+        let height = ((y_bottom() - y_top()) * length as f64) as f32;
+        let mut wall =
+            WallMap { map, panels, length, height, tiles: Vec::new(), base_job: None, job: None, fixed: Vec::new(), lamps: Vec::new(), marks: Vec::new() };
+        for p in 0..wall.panels.len() {
+            let (t0, len) = (wall.panels[p].t0, wall.panels[p].len);
+            let cols = (len / TILE).ceil().max(1.0) as usize;
+            let rows = (height / TILE).ceil().max(1.0) as usize;
+            for c in 0..cols {
+                for r in 0..rows {
+                    let t = (t0 + len * c as f32 / cols as f32, t0 + len * (c + 1) as f32 / cols as f32);
+                    let v = (height * r as f32 / rows as f32, height * (r + 1) as f32 / rows as f32);
+                    wall.tiles.push(Tile { panel: p, t, v, entity: None, ppm: 0.0, base: None });
+                }
+            }
+        }
+        wall.raise_frame(world)?;
+        let mid = wall.point(length * 0.5, height * 0.5, 0.0) - origin;
+        world.report("wall_map_middle", format!("{:.1},{:.1},{:.1}", mid.x, mid.y, mid.z));
+        let m = wall.map.clone();
+        let (w, h) = ((length * BASE_PPM) as u32, (height * BASE_PPM) as u32);
+        let s = (BASE_PPM * length) as f64;
+        wall.base_job = Job::start("wall map", move || m.paint_area(DVec2::new(0.0, y_top()), s, w, h, BASE_PPM, (0.0, 0.0))).ok();
+        Ok(Some(wall))
+    }
+
+    pub fn clear(&mut self, world: &mut World) {
+        for e in self.fixed.drain(..).chain(self.marks.drain(..)).chain(self.tiles.iter_mut().filter_map(|t| t.entity.take())) {
+            world.despawn(e);
+        }
+        for l in self.lamps.drain(..) {
+            world.remove_lamp(l);
+        }
+    }
+
+    /// The world point of map coordinates (metres along, metres down from
+    /// the top), `front` metres off the map's face.
+    fn point(&self, t: f32, v: f32, front: f32) -> Vec3 {
+        let p = self.panel_at(t);
+        let pn = &self.panels[p];
+        pn.start + pn.dir * (t - pn.t0) + Vec3::Y * (self.height - v) + pn.normal * front
+    }
+
+    fn panel_at(&self, t: f32) -> usize {
+        if self.panels.len() > 1 && t >= self.panels[1].t0 - FOLD_CUT {
+            1
+        } else {
+            0
+        }
+    }
+
+    /// Map units (Mercator square) of wall metres, and back.
+    fn to_map(&self, t: f32, v: f32) -> DVec2 {
+        DVec2::new((t / self.length) as f64, y_top() + (v / self.length) as f64)
+    }
+    fn to_wall(&self, m: DVec2) -> (f32, f32) {
+        ((m.x * self.length as f64) as f32, ((m.y - y_top()) * self.length as f64) as f32)
+    }
+
+    /// The brass frame round both panels, and two lamps on the map.
+    fn raise_frame(&mut self, world: &mut World) -> EngineResult<()> {
+        let brass = rgb(176, 136, 62);
+        let bar = 0.07;
+        for p in &self.panels {
+            let yaw = crate::palace::yaw_of(p.normal);
+            let mid = p.start + p.dir * (p.len * 0.5);
+            for y in [-bar * 0.5, self.height + bar * 0.5] {
+                let mut m = Shape::box_at((0.0, 0.0, 0.0), (p.len + 2.0 * bar, bar, 0.05), brass)?;
+                m.set_surface_material(SurfaceMaterial { roughness: 0.35, metallic: 0.9, ..SurfaceMaterial::default() });
+                let at = mid + Vec3::Y * y + p.normal * 0.01;
+                let e = world.place(m, Place::new(at.x, at.y, at.z).with_yaw_deg(yaw))?;
+                world.set_name(e, "wall map frame");
+                self.fixed.push(e);
+            }
+            for end in [0.0, p.len] {
+                let mut m = Shape::box_at((0.0, 0.0, 0.0), (bar, self.height, 0.05), brass)?;
+                m.set_surface_material(SurfaceMaterial { roughness: 0.35, metallic: 0.9, ..SurfaceMaterial::default() });
+                let at = p.start + p.dir * (end + if end == 0.0 { -bar * 0.5 } else { bar * 0.5 }) + Vec3::Y * (self.height * 0.5) + p.normal * 0.01;
+                let e = world.place(m, Place::new(at.x, at.y, at.z).with_yaw_deg(yaw))?;
+                world.set_name(e, "wall map frame");
+                self.fixed.push(e);
+            }
+            // A dark backing board behind the tiles.
+            let back = Shape::box_at((0.0, 0.0, 0.0), (p.len, self.height, 0.03), rgb(40, 30, 22))?;
+            let at = mid + Vec3::Y * (self.height * 0.5) - p.normal * 0.025;
+            let e = world.place(back, Place::new(at.x, at.y, at.z).with_yaw_deg(yaw))?;
+            world.set_name(e, "wall map board");
+            self.fixed.push(e);
+            // A lamp up and out from each panel, aimed at its middle.
+            let aim = mid + Vec3::Y * (self.height * 0.5);
+            let from = aim + p.normal * 4.5 + Vec3::Y * 2.6;
+            self.lamps.push(world.add_lamp(Lamp::spot(from, (aim - from).normalize(), 75.0, rgb(255, 236, 210), 4.0, 12.0))?);
+        }
+        Ok(())
+    }
+
+    /// One frame: take finished paintings, and paint the tiles near `eye`
+    /// finer (one at a time, nearest first); far tiles go back to the base.
+    pub fn frame(&mut self, world: &mut World, eye: Vec3) -> EngineResult<()> {
+        if let Some(job) = &self.base_job {
+            if let Some(result) = job.poll() {
+                self.base_job = None;
+                let full = result.map_err(EngineError::InvalidValue)?;
+                for k in 0..self.tiles.len() {
+                    let (t, v) = (self.tiles[k].t, self.tiles[k].v);
+                    let pic = crop(
+                        &full,
+                        (t.0 * BASE_PPM) as u32,
+                        (v.0 * BASE_PPM) as u32,
+                        ((t.1 - t.0) * BASE_PPM).ceil() as u32,
+                        ((v.1 - v.0) * BASE_PPM).ceil() as u32,
+                    );
+                    self.tiles[k].base = Some(pic.clone());
+                    self.show(world, k, pic, BASE_PPM)?;
+                }
+            }
+        }
+        if self.base_job.is_some() {
+            return Ok(());
+        }
+        if let Some((k, ppm, job)) = &self.job {
+            if let Some(result) = job.poll() {
+                let (k, ppm) = (*k, *ppm);
+                self.job = None;
+                let pic = result.map_err(EngineError::InvalidValue)?;
+                if self.want(k, eye) == ppm {
+                    self.show(world, k, pic, ppm)?;
+                }
+            }
+        }
+        // Back to the base where the visitor walked away.
+        for k in 0..self.tiles.len() {
+            if self.want(k, eye) == BASE_PPM && self.tiles[k].ppm != BASE_PPM {
+                if let Some(pic) = self.tiles[k].base.clone() {
+                    self.show(world, k, pic, BASE_PPM)?;
+                }
+            }
+        }
+        if self.job.is_none() {
+            let next = (0..self.tiles.len())
+                .filter(|&k| self.want(k, eye) > self.tiles[k].ppm)
+                .min_by(|&a, &b| self.distance(a, eye).total_cmp(&self.distance(b, eye)));
+            if let Some(k) = next {
+                let ppm = self.want(k, eye);
+                let (t, v) = (self.tiles[k].t, self.tiles[k].v);
+                let (w, h) = (((t.1 - t.0) * ppm).ceil() as u32, ((v.1 - v.0) * ppm).ceil() as u32);
+                let origin = self.to_map(t.0, v.0);
+                let s = (ppm * self.length) as f64;
+                let m = self.map.clone();
+                if let Ok(job) = Job::start("wall map tile", move || m.paint_area(origin, s, w, h, ppm, (t.0, v.0))) {
+                    self.job = Some((k, ppm, job));
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn distance(&self, k: usize, eye: Vec3) -> f32 {
+        let t = &self.tiles[k];
+        let c = self.point((t.t.0 + t.t.1) * 0.5, (t.v.0 + t.v.1) * 0.5, 0.0);
+        c.distance(eye)
+    }
+
+    fn want(&self, k: usize, eye: Vec3) -> f32 {
+        let d = self.distance(k, eye);
+        NEAR_PPM.iter().find(|(r, _)| d < *r).map_or(BASE_PPM, |&(_, p)| p)
+    }
+
+    /// Put `pic` on tile `k`.
+    fn show(&mut self, world: &mut World, k: usize, pic: Picture, ppm: f32) -> EngineResult<()> {
+        let (t, v, p) = (self.tiles[k].t, self.tiles[k].v, self.tiles[k].panel);
+        let pn = &self.panels[p];
+        let centre = self.point((t.0 + t.1) * 0.5, (v.0 + v.1) * 0.5, 0.0);
+        let (hw, hh) = ((t.1 - t.0) * 0.5, (v.1 - v.0) * 0.5);
+        // Built facing +Z round its middle, then turned to the wall's normal.
+        let mut m = Mesh::new();
+        let white = rgb(255, 255, 255);
+        let mut ids = Vec::new();
+        for (x, y, uv) in [(-hw, -hh, [0.0, 1.0]), (hw, -hh, [1.0, 1.0]), (hw, hh, [1.0, 0.0]), (-hw, hh, [0.0, 0.0])] {
+            let id = m.add_point(Vec3::new(x, y, 0.0))?;
+            m.set_point_normal(id, Vec3::Z)?;
+            m.set_point_color(id, white)?;
+            m.set_point_uv(id, uv)?;
+            ids.push(id);
+        }
+        m.add_triangle(ids[0], ids[1], ids[2])?;
+        m.add_triangle(ids[0], ids[2], ids[3])?;
+        m.set_albedo_rgba(pic.w, pic.h, pic.rgba)?;
+        m.set_surface_material(SurfaceMaterial { roughness: 0.7, ..SurfaceMaterial::default() });
+        let e = world.place(m, Place::new(centre.x, centre.y, centre.z).with_yaw_deg(crate::palace::yaw_of(pn.normal)))?;
+        world.set_name(e, "wall map");
+        if let Some(old) = self.tiles[k].entity.replace(e) {
+            world.despawn(old);
+        }
+        self.tiles[k].ppm = ppm;
+        Ok(())
+    }
+
+    /// Where a ray from the eye meets the map, if it does.
+    pub fn hit(&self, origin: Vec3, dir: Vec3) -> Option<Hit> {
+        let mut best: Option<Hit> = None;
+        for p in &self.panels {
+            let denom = dir.dot(p.normal);
+            if denom >= -1e-4 {
+                continue;
+            }
+            let dist = (p.start - origin).dot(p.normal) / denom;
+            if dist <= 0.0 {
+                continue;
+            }
+            let q = origin + dir * dist;
+            let along = (q - p.start).dot(p.dir);
+            let up = q.y - p.start.y;
+            if (0.0..=p.len).contains(&along) && (0.0..=self.height).contains(&up) && best.as_ref().is_none_or(|b| dist < b.distance) {
+                best = Some(Hit { at: self.to_map(p.t0 + along, self.height - up), distance: dist });
+            }
+        }
+        best
+    }
+
+    /// Show the marked area (map units, any two corners): a gilt outline
+    /// over a faint golden wash. None takes it away.
+    pub fn mark(&mut self, world: &mut World, area: Option<(DVec2, DVec2)>) -> EngineResult<()> {
+        for e in self.marks.drain(..) {
+            world.despawn(e);
+        }
+        let Some((a, b)) = area else { return Ok(()) };
+        let (ta, va) = self.to_wall(a.min(b));
+        let (tb, vb) = self.to_wall(a.max(b));
+        let (ta, tb) = (ta.clamp(0.0, self.length), tb.clamp(0.0, self.length));
+        let (va, vb) = (va.clamp(0.0, self.height), vb.clamp(0.0, self.height));
+        let gold = rgb(255, 206, 96);
+        let wash = rgba(255, 214, 120, 70);
+        let line = 0.04;
+        for p in 0..self.panels.len() {
+            let pn = &self.panels[p];
+            let (t0, t1) = (ta.max(pn.t0), tb.min(pn.t0 + pn.len));
+            if t1 - t0 < 1e-3 {
+                continue;
+            }
+            let yaw = crate::palace::yaw_of(pn.normal);
+            let mut quads: Vec<(f32, f32, f32, f32, Color, f32)> = vec![
+                ((t0 + t1) * 0.5, (va + vb) * 0.5, t1 - t0, vb - va, wash, 0.014),
+                ((t0 + t1) * 0.5, va, t1 - t0, line, gold, 0.03),
+                ((t0 + t1) * 0.5, vb, t1 - t0, line, gold, 0.03),
+            ];
+            for t in [ta, tb] {
+                if t >= pn.t0 - 1e-3 && t <= pn.t0 + pn.len + 1e-3 {
+                    quads.push((t, (va + vb) * 0.5, line, vb - va + line, gold, 0.03));
+                }
+            }
+            for (t, v, w, h, color, front) in quads {
+                let mut m = Shape::box_at((0.0, 0.0, 0.0), (w.max(0.002), h.max(0.002), if color == gold { 0.004 } else { 0.002 }), color)?;
+                if color == gold {
+                    m.set_surface_material(SurfaceMaterial { roughness: 0.3, metallic: 0.8, ..SurfaceMaterial::default() });
+                }
+                let at = self.point(t, v, front);
+                let e = world.place(m, Place::new(at.x, at.y, at.z).with_yaw_deg(yaw))?;
+                world.set_name(e, "wall map mark");
+                self.marks.push(e);
+            }
+        }
+        Ok(())
+    }
+}
+
+/// A part of a picture (clamped to it).
+fn crop(p: &Picture, x: u32, y: u32, w: u32, h: u32) -> Picture {
+    let (w, h) = (w.min(p.w.saturating_sub(x)).max(1), h.min(p.h.saturating_sub(y)).max(1));
+    let mut rgba = Vec::with_capacity((w * h * 4) as usize);
+    for row in y..y + h {
+        let row = row.min(p.h - 1);
+        let i = ((row * p.w + x.min(p.w - 1)) * 4) as usize;
+        rgba.extend_from_slice(&p.rgba[i..i + (w * 4) as usize]);
+    }
+    Picture { w, h, rgba }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_crop_takes_the_right_pixels() {
+        let p = Picture { w: 3, h: 2, rgba: (0..24).collect() };
+        let c = crop(&p, 1, 1, 2, 1);
+        assert_eq!((c.w, c.h), (2, 1));
+        assert_eq!(c.rgba, vec![16, 17, 18, 19, 20, 21, 22, 23]);
+    }
+}

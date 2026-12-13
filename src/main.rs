@@ -33,6 +33,7 @@ mod poster;
 mod settings;
 mod video;
 mod walker;
+mod wallmap;
 mod worldmap;
 
 use corridor::Corridor;
@@ -714,8 +715,11 @@ fn stage_view(world: &mut World, frame: &Frame, palace: &mut Palace, walker: &mu
         let c = (lo + hi) * 0.5;
         // PALACE_MAP_BACK: how far south of the middle (default 11.5 m).
         let back: f32 = std::env::var("PALACE_MAP_BACK").ok().and_then(|v| v.parse().ok()).unwrap_or(11.5);
-        let feet = room.origin + Vec3::new(c.x, 0.0, c.y - back);
-        *walker = Walker::new(feet, 0.0);
+        // PALACE_MAP_YAW: which way to look (default 0, north on the map).
+        let yaw: f32 = std::env::var("PALACE_MAP_YAW").ok().and_then(|v| v.parse().ok()).unwrap_or(0.0);
+        let ahead = Vec3::new(yaw.to_radians().sin(), 0.0, yaw.to_radians().cos());
+        let feet = room.origin + Vec3::new(c.x, 0.0, c.y) - ahead * back;
+        *walker = Walker::new(feet, yaw);
         walker.turn(0.0, std::env::var("PALACE_MAP_PITCH").ok().and_then(|v| v.parse().ok()).unwrap_or(-22.0));
         return Ok(());
     }

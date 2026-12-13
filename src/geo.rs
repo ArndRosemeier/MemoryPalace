@@ -69,21 +69,6 @@ impl MapView {
         (d * self.scale()).as_vec2()
     }
 
-    #[cfg(test)]
-    pub fn to_map(self, floor: Vec2) -> DVec2 {
-        let p = self.centre + floor.as_dvec2() / self.scale();
-        DVec2::new(p.x.rem_euclid(1.0), p.y)
-    }
-
-    /// Zoom to `zoom`, keeping the map point under `feet` (floor) where it is.
-    pub fn zoom_about(&mut self, feet: Vec2, zoom: f64) {
-        let under = self.centre + feet.as_dvec2() / self.scale();
-        self.zoom = zoom.clamp(MIN_ZOOM, MAX_ZOOM);
-        self.centre = under - feet.as_dvec2() / self.scale();
-        self.centre.x = self.centre.x.rem_euclid(1.0);
-        self.centre.y = self.centre.y.clamp(0.0, 1.0);
-    }
-
     /// The cell level doors are made at for this zoom.
     pub fn level(&self) -> u32 {
         (self.zoom + LEVEL_OFFSET).floor().clamp(0.0, 24.0) as u32
@@ -193,16 +178,6 @@ mod tests {
     }
 
     #[test]
-    fn zooming_keeps_the_point_under_the_feet() {
-        let mut v = MapView::world();
-        let feet = Vec2::new(3.0, -2.0);
-        let under = v.to_map(feet);
-        v.zoom_about(feet, 5.5);
-        assert!((v.to_map(feet) - under).length() < 1e-9);
-        assert!(v.to_floor(under).distance(feet) < 1e-3);
-    }
-
-    #[test]
     fn zoomed_out_a_continent_is_one_door_and_zoomed_in_it_splits() {
         // Lisbon, Porto, Madrid; and Sydney.
         let p = pts(&[(38.72, -9.14), (38.71, -9.15), (41.15, -8.61), (40.42, -3.70), (-33.87, 151.21)]);
@@ -211,10 +186,7 @@ mod tests {
         assert_eq!(d.len(), 2, "{d:?}");
         assert_eq!(d.iter().map(|d| d.items.len()).max(), Some(4));
         // Over Iberia, closer in: Lisbon, Porto and Madrid apart; Sydney gone.
-        let mut v = world;
-        let iberia = world.to_floor(project(40.0, -6.5));
-        v.zoom_about(iberia, 4.0);
-        v.centre = project(40.0, -6.5);
+        let v = MapView { centre: project(40.0, -6.5), zoom: 4.0 };
         let d = doors(&p, &v, 13.0);
         assert_eq!(d.len(), 3, "{d:?}");
         assert!(d.iter().all(|d| !d.items.contains(&4)), "Sydney is outside the hall");

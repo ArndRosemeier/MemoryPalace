@@ -4,6 +4,7 @@ into assets/map/world.bin for the map hall's floor (src/worldmap.rs).
 
     python tools/make_map.py <folder with ne_50m_land.geojson, ne_50m_lakes.geojson,
                               ne_50m_rivers_lake_centerlines.geojson>
+    python tools/make_map.py <folder with the ne_10m_* files> 10m   (assets/map/world10.bin)
     python tools/make_map.py places <ne_10m_populated_places_simple.geojson>
 
 Format (little endian): b"PMAP1", then three layers (land, lakes, rivers),
@@ -42,8 +43,10 @@ def rings(geojson: Path, polygons: bool) -> list[list[tuple[float, float]]]:
 
 def main() -> None:
     src = Path(sys.argv[1])
-    layers = [rings(src / "ne_50m_land.geojson", True), rings(src / "ne_50m_lakes.geojson", True),
-              rings(src / "ne_50m_rivers_lake_centerlines.geojson", False)]
+    # "10m": the finer set (world10.bin) for close looks; default 1:50m (world.bin).
+    res = sys.argv[2] if len(sys.argv) > 2 else "50m"
+    layers = [rings(src / f"ne_{res}_land.geojson", True), rings(src / f"ne_{res}_lakes.geojson", True),
+              rings(src / f"ne_{res}_rivers_lake_centerlines.geojson", False)]
     out = bytearray(b"PMAP1")
     for layer in layers:
         out += struct.pack("<I", len(layer))
@@ -51,7 +54,7 @@ def main() -> None:
             out += struct.pack("<I", len(r))
             for lon, lat in r:
                 out += struct.pack("<ff", lon, lat)
-    dest = Path(__file__).resolve().parents[1] / "assets" / "map" / "world.bin"
+    dest = Path(__file__).resolve().parents[1] / "assets" / "map" / ("world.bin" if res == "50m" else "world10.bin")
     dest.write_bytes(bytes(out))
     print(dest, len(out), "bytes,", [len(l) for l in layers], "rings")
 
