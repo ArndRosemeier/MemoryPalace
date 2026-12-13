@@ -465,6 +465,7 @@ impl Console {
             }
         };
         // Plates first (they sit on the drum), as flat rectangles.
+        let mut plate_hit = false;
         for (i, _) in self.browser.entries.iter().enumerate() {
             let a = self.plate_angle(i);
             if !(-20.0..=110.0).contains(&a) {
@@ -482,11 +483,17 @@ impl Console {
             let q = o + d * t - c;
             if t > 0.0 && q.x.abs() < PLATE_W * 0.5 && q.dot(up).abs() < PLATE_H * 0.5 {
                 take(Some(t), Control::Plate(i));
+                plate_hit = true;
             }
         }
-        if let Some(t) = slab(o, d, Vec3::new(-0.3, 0.95, -0.15), Vec3::new(0.3, 1.36, 0.27)) {
-            let back = (o + d * t).y > AXLE.y;
-            take(Some(t + 0.02), Control::Drum { back });
+        // A plate under the mouse always wins: the drum's box reaches in
+        // front of the plates (they lie on its curve), and taking the box
+        // there made every click on a plate turn the drum instead.
+        if !plate_hit {
+            if let Some(t) = slab(o, d, Vec3::new(-0.3, 0.95, -0.15), Vec3::new(0.3, 1.36, 0.27)) {
+                let back = (o + d * t).y > AXLE.y;
+                take(Some(t), Control::Drum { back });
+            }
         }
         take(slab(o, d, Vec3::new(0.33, 0.95, -0.15), Vec3::new(0.56, 1.36, 0.25)), Control::Crank);
         take(slab(o, d, Vec3::new(-0.56, 0.95, -0.15), Vec3::new(-0.33, 1.36, 0.25)), Control::CrankBack);
@@ -771,5 +778,46 @@ mod tests {
         assert_eq!(slab(Vec3::new(0.0, 0.0, -5.0), Vec3::Z, lo, hi), Some(4.0));
         assert_eq!(slab(Vec3::new(3.0, 0.0, -5.0), Vec3::Z, lo, hi), None);
         assert_eq!(slab(Vec3::new(0.0, 0.0, 5.0), Vec3::Z, lo, hi), None, "the box is behind");
+    }
+
+    #[test]
+    fn a_click_on_the_facing_plate_hits_the_plate_not_the_drum() {
+        let entries = vec![
+            Entry::Up,
+            Entry::Folder { path: "/a".into(), name: "a".into(), known: false },
+            Entry::Folder { path: "/b".into(), name: "b".into(), known: false },
+        ];
+        let con = Console {
+            origin: Vec3::ZERO,
+            yaw: 0.0,
+            fixed: vec![],
+            drum: vec![],
+            crank: vec![],
+            crank_back: vec![],
+            lever: vec![],
+            needles: vec![],
+            register: None,
+            slots: vec![],
+            lamps: vec![],
+            hover_lamp: None,
+            browser: Browser { dir: Some("/".into()), entries, sel: 1, generation: 1 },
+            current: None,
+            pos: 1.0,
+            pull: None,
+            fired: false,
+            hover: None,
+            inside: Default::default(),
+            wheel: 0.0,
+            needle: [0.0; 2],
+            last: "",
+        };
+        // From where a visitor stands at the desk, at eye height.
+        let eye = Vec3::new(0.0, 1.62, 0.95);
+        for i in 0..3 {
+            let (local, _) = con.plate_place(i);
+            let c = local + Vec3::new(0.0, (con.plate_angle(i).to_radians()).sin(), con.plate_angle(i).to_radians().cos()) * PLATE_T;
+            let hit = con.pick(eye, (c - eye).normalize());
+            assert!(matches!(hit, Some(Control::Plate(k)) if k == i), "plate {i}: {hit:?}");
+        }
     }
 }
