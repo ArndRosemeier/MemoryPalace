@@ -8,6 +8,8 @@
 | `layout::tests::folders_become_galleries` | subfolders become rooms |
 | `layout::tests::the_entrance_hall_opens_into_one_wing_per_sorting` | one wing per sorting; the folders hall stays out of saved-shape keys |
 | `layout::tests::the_month_wing_ignores_folders` | months gather pictures from every folder |
+| `layout::tests::a_year_hall_has_a_door_for_each_month_with_pictures` | Months: a hall of years, then a door per month with pictures |
+| `layout::tests::many_years_split_into_decades` | many years gather into decades first |
 | `settings::tests::settings_round_trip_and_a_missing_file_is_a_first_start` | the last folder is remembered; a damaged file is an error, not silence |
 | `browse::tests::browsing_lists_folders_goes_in_and_comes_back_facing_where_it_was` | the drum's listing, going in and up |
 | `browse::tests::an_unreadable_folder_says_why` | no silent empty listing |
@@ -15,7 +17,7 @@
 | `engrave::tests::the_pictures_gauge_reads_on_a_log_scale` | the gauge's scale |
 | `console::tests::rays_hit_boxes_from_outside_and_miss_beside` | clicking the console's parts |
 | `layout::tests::flat_folder_groups_by_month` | a folder with no structure still makes rooms |
-| `layout::tests::many_folders_split_into_walkable_halls` | no hall has more than 10 doors |
+| `layout::tests::many_folders_split_into_walkable_halls` | no hall has more than 12 doors |
 | `plan::tests::every_picture_hangs_once_without_overlap` | every picture hangs, none overlap |
 | `plan::tests::halls_fit_their_doors` | doors fit their walls |
 | `plan::tests::the_biggest_room_fits_its_grid_cell` | the largest room stays inside its 160 m cell |

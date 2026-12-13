@@ -14,7 +14,7 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 /// Doors to children in one hall (plus the door back).
-pub const MAX_DOORS: usize = 10;
+pub const MAX_DOORS: usize = 12;
 /// Media in one gallery before it continues in a next room.
 pub const MAX_PER_ROOM: usize = 160;
 
@@ -84,7 +84,12 @@ pub fn build(lib: &Library) -> Tree {
         tree.nodes[Tree::ROOT].children.push(hall);
         let groups = match sort {
             Sort::Folder => by_folder(lib),
-            Sort::Month => by_month(lib),
+            Sort::Month => {
+                // A hall of years, each opening into its months (Arnd).
+                let years = by_year(&mut tree, lib);
+                attach(&mut tree, hall, years, lib, 0, sort);
+                continue;
+            }
         };
         let leaves: Vec<usize> = groups.into_iter().map(|g| add_gallery(&mut tree, g, sort)).collect();
         attach(&mut tree, hall, leaves, lib, 0, sort);
@@ -105,13 +110,26 @@ pub fn month_name(year: i64, month: u32) -> String {
     format!("{} {year}", MONTHS[(month.clamp(1, 12) - 1) as usize])
 }
 
-/// One gallery per month, in time order.
-fn by_month(lib: &Library) -> Vec<Group> {
-    let mut months: BTreeMap<(i64, u32), Vec<usize>> = BTreeMap::new();
+/// One hall per year, in time order, each with a door for every month that
+/// has pictures (at most 12). Returns the year halls, not yet attached.
+fn by_year(tree: &mut Tree, lib: &Library) -> Vec<usize> {
+    let mut months: BTreeMap<i64, BTreeMap<u32, Vec<usize>>> = BTreeMap::new();
     for (i, m) in lib.media.iter().enumerate() {
-        months.entry(year_month(m.time)).or_default().push(i);
+        let (y, mo) = year_month(m.time);
+        months.entry(y).or_default().entry(mo).or_default().push(i);
     }
-    months.into_iter().map(|((y, mo), items)| make_group(lib, month_name(y, mo), items)).collect()
+    let mut years = Vec::new();
+    for (y, ms) in months {
+        let hall = tree.nodes.len();
+        tree.nodes.push(Node::new(y.to_string(), Some(Sort::Month), None));
+        for (mo, items) in ms {
+            let g = add_gallery(tree, make_group(lib, month_name(y, mo), items), Sort::Month);
+            tree.nodes[g].parent = Some(hall);
+            tree.nodes[hall].children.push(g);
+        }
+        years.push(hall);
+    }
+    years
 }
 
 /// Galleries by folder; media lying directly in the root are grouped by
@@ -189,8 +207,14 @@ fn attach(tree: &mut Tree, hall: usize, rooms: Vec<usize>, lib: &Library, depth:
 /// first and last rooms.
 fn split(tree: &Tree, rooms: &[usize], lib: &Library) -> Vec<(String, Vec<usize>)> {
     let year_of = |r: usize| -> i64 {
-        let node = &tree.nodes[r];
-        node.items.first().map_or(0, |&i| year_month(lib.media[i].time).0)
+        let mut node = &tree.nodes[r];
+        while node.items.is_empty() {
+            match node.children.first() {
+                Some(&c) => node = &tree.nodes[c],
+                None => return 0,
+            }
+        }
+        year_month(lib.media[node.items[0]].time).0
     };
     for (label, key) in [("s", 10i64), ("", 1i64)] {
         let mut runs: Vec<(i64, Vec<usize>)> = Vec::new();
@@ -275,8 +299,29 @@ mod tests {
     fn the_month_wing_ignores_folders() {
         let t = build(&lib(&[("a/1.jpg", 2010, 1), ("b/2.jpg", 2010, 1), ("a/3.jpg", 2011, 5)]));
         let m = wing(&t, Sort::Month);
-        assert_eq!(names(&t, m), ["January 2010", "May 2011"]);
-        assert_eq!(t.nodes[t.nodes[m].children[0]].items.len(), 2);
+        assert_eq!(names(&t, m), ["2010", "2011"]);
+        let y2010 = t.nodes[m].children[0];
+        assert_eq!(names(&t, y2010), ["January 2010"]);
+        assert_eq!(t.nodes[t.nodes[y2010].children[0]].items.len(), 2);
+    }
+
+    #[test]
+    fn a_year_hall_has_a_door_for_each_month_with_pictures() {
+        let v: Vec<(&str, i32, u32)> = (1..=12).filter(|m| m % 4 != 0).map(|m| ("x.jpg", 2019, m)).collect();
+        let t = build(&lib(&v));
+        let m = wing(&t, Sort::Month);
+        assert_eq!(names(&t, m), ["2019"], "one year is still a hall of years");
+        let months = names(&t, t.nodes[m].children[0]);
+        assert_eq!(months.len(), 9, "empty months are left out: {months:?}");
+        assert_eq!(months[0], "January 2019");
+    }
+
+    #[test]
+    fn many_years_split_into_decades() {
+        let v: Vec<(&str, i32, u32)> = (1990..2024).map(|y| ("x.jpg", y, 6)).collect();
+        let t = build(&lib(&v));
+        let m = wing(&t, Sort::Month);
+        assert_eq!(names(&t, m), ["1990s", "2000s", "2010s", "2020s"]);
     }
 
     #[test]

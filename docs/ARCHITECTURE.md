@@ -35,7 +35,7 @@
 - `main.rs`: stages (first-visit loading walk, walking), fades, walking input, HUD, demo script (walk, then a scripted edit).
 - `library.rs`: media kinds, scan (walkdir, parallel header reads, Live Photo pairing), EXIF.
 - `index.rs`: SQLite index (rusqlite, WAL), cache folder location.
-- `layout.rs`: grouping into a tree: one wing per `Sort` (Folders, Months) off the entrance hall, halls and galleries below.
+- `layout.rs`: grouping into a tree: one wing per `Sort` (Folders, Months) off the entrance hall, halls and galleries below; Months is a hall of years, each with its month galleries.
 - `settings.rs`: the last folder, between starts.
 - `browse.rs`: the folder selector's listing (drives, the way up, subfolders; unreadable folders say why).
 - `console.rs`: the Jules Verne console in the entrance hall and the emblems over the wing doors.
