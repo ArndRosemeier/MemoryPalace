@@ -176,7 +176,6 @@ pub fn plan_room(needs: &Needs) -> Plan {
         w = (doors as f32 * DOOR_SPACE * 0.5 + 6.0).max(12.0);
         d = (w * 0.8).max(10.0);
     }
-    let floor = vec![Vec2::new(-w * 0.5, -d * 0.5), Vec2::new(w * 0.5, -d * 0.5), Vec2::new(w * 0.5, d * 0.5), Vec2::new(-w * 0.5, d * 0.5)];
     let height = if needs.aspects.is_empty() {
         7.5
     } else if two_rows {
@@ -184,13 +183,21 @@ pub fn plan_room(needs: &Needs) -> Plan {
     } else {
         5.2
     };
-    let mut plan = Plan { floor, height, doors: vec![], hung: vec![] };
-    if needs.has_back_door {
-        plan.doors.push(Door { edge: 0, at: w * 0.5 });
+    // The estimate above ignores the space lost at the end of each wall
+    // run; grow the room a little at a time until everything fits.
+    for _ in 0..60 {
+        let floor = vec![Vec2::new(-w * 0.5, -d * 0.5), Vec2::new(w * 0.5, -d * 0.5), Vec2::new(w * 0.5, d * 0.5), Vec2::new(-w * 0.5, d * 0.5)];
+        let mut plan = Plan { floor, height, doors: vec![], hung: vec![] };
+        if needs.has_back_door {
+            plan.doors.push(Door { edge: 0, at: w * 0.5 });
+        }
+        if place_child_doors(&mut plan, needs.child_doors, needs.has_back_door) && hang(&mut plan, &sizes, two_rows) {
+            return plan;
+        }
+        w *= 1.05;
+        d *= 1.05;
     }
-    place_child_doors(&mut plan, needs.child_doors, needs.has_back_door);
-    assert!(hang(&mut plan, &sizes, two_rows), "room too small for its pictures (planner bug)");
-    plan
+    panic!("no room up to {w:.0} m fits {} pictures and {} doors (planner bug)", sizes.len(), doors)
 }
 
 /// Hang pictures on a given floor, height and doors (a room the visitor
@@ -211,10 +218,10 @@ pub fn fit(floor: Vec<Vec2>, height: f32, doors: Vec<Door>, aspects: &[f32]) -> 
 }
 
 /// Child doors spread over the far wall first, then the side walls, then
-/// beside the back door.
-fn place_child_doors(plan: &mut Plan, n: usize, back: bool) {
+/// beside the back door. False when the walls are too short for them.
+fn place_child_doors(plan: &mut Plan, n: usize, back: bool) -> bool {
     if n == 0 {
-        return;
+        return true;
     }
     // Capacity of each edge in doors, in the order we fill them.
     let order = [2usize, 1, 3, 0];
@@ -235,7 +242,9 @@ fn place_child_doors(plan: &mut Plan, n: usize, back: bool) {
                 progressed = true;
             }
         }
-        assert!(progressed, "room too small for its doors (planner bug)");
+        if !progressed {
+            return false;
+        }
     }
     for &e in &order {
         let k = per_edge[e];
@@ -256,6 +265,7 @@ fn place_child_doors(plan: &mut Plan, n: usize, back: bool) {
             }
         }
     }
+    true
 }
 
 /// Hang pictures along the free runs of every wall, in order, starting on
@@ -439,5 +449,44 @@ mod tests {
         assert_eq!(tris.len(), 4);
         let area: f32 = tris.iter().map(|t| 0.5 * (l[t[1]] - l[t[0]]).perp_dot(l[t[2]] - l[t[0]])).sum();
         assert!((area - 12.0).abs() < 1e-4);
+    }
+}
+#[cfg(test)]
+mod every_count {
+    use super::*;
+
+    /// Every picture count with mixed shapes and door counts gets a room
+    /// (a planner panic here crashed a real library on its first open).
+    #[test]
+    fn every_room_size_gets_a_plan() {
+        let mut bad = 0;
+        for pattern in 0..4 {
+            for n in 0..=crate::layout::MAX_PER_ROOM {
+                for doors in [0usize, 1, 10] {
+                    let aspects: Vec<f32> = (0..n)
+                        .map(|i| match pattern {
+                            0 => 1.5,
+                            1 => 0.75,
+                            2 => {
+                                if i % 2 == 0 {
+                                    0.75
+                                } else {
+                                    1.5
+                                }
+                            }
+                            _ => [1.33, 0.5625, 1.78, 0.75, 4.0][i % 5],
+                        })
+                        .collect();
+                    let r = std::panic::catch_unwind(|| plan_room(&Needs { aspects: &aspects, child_doors: doors, has_back_door: true }));
+                    if r.is_err() {
+                        bad += 1;
+                        if bad < 15 {
+                            eprintln!("FAIL pattern {pattern} n {n} doors {doors}");
+                        }
+                    }
+                }
+            }
+        }
+        assert_eq!(bad, 0);
     }
 }

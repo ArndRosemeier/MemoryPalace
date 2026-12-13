@@ -59,3 +59,17 @@ See the landing sections below.
 - Shots (`/mnt/project-files/palace/shots/m2-*.png`): selected wall outlined in gold, the finish strip,
   oxblood walls with the pictures re-hung, the nook, the ceiling strip.
 - Seen in the shots, not fixed: the finish strip once drew shifted to the left for a frame.
+
+## Landing 4 (crash after the first scan), 2026-12-13
+
+- Arnd's library crashed right after its first scan: Engine panic "scene uniform slot 64
+  exceeds capacity 64" (too many doorway views in one frame at portal recursion 3).
+- Reproduced with a made-up library of 15,001 small JPEGs in 252 month folders (`/tmp/synth`):
+  verify panicked at the same line.
+- App: portal recursion 1 (rooms beyond the next are not built). Engine #388: a view budget
+  instead of a panic. Verify on the made-up library (`--frames 1300`): passed with the Engine
+  fix alone (at most 13 doorways skipped in a frame) and with both (none skipped).
+- Found on the way: `plan_room` panicked for many picture counts (543 of 1,956 combinations of
+  count, shape mix and doors). It now grows the room until everything fits;
+  `plan::every_count::every_room_size_gets_a_plan` failed before the fix, passes after.
+- `cargo test --release`: 24 passed; clippy `-D warnings` and fmt clean.

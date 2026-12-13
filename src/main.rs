@@ -360,6 +360,10 @@ fn setup_scene(world: &mut World) {
     world.set_sun_color(Vec3::ZERO);
     world.set_camera_lens(FOV, 0.05);
     world.set_vsync(false);
+    // One room deep through a doorway: the rooms beyond it are not built,
+    // and deeper views only see this room again through the door back,
+    // which costs the engine three views per doorway per level.
+    world.set_portal_recursion(1);
 }
 
 /// Stand in the middle of the entrance hall facing its first door.
