@@ -49,8 +49,12 @@ pub fn decode(path: &Path, kind: Kind) -> Result<RgbaImage, String> {
             }
             Ok(im.to_rgba8())
         }
-        // A video's poster: the frame the system's file browser shows.
-        Kind::Video => crate::poster::grab(path, TIERS[1]),
+        // A video's poster: the frame the system's file browser shows, or
+        // else its first frame from our own decoder.
+        Kind::Video => crate::poster::grab(path, TIERS[1]).or_else(|shell| {
+            let turn = crate::mov::read(path).map(|v| v.turn).unwrap_or(0);
+            crate::video::first_frame(path, turn).map_err(|own| format!("{shell}; {own}"))
+        }),
     }
 }
 
