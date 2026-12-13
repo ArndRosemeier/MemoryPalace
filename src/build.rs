@@ -511,6 +511,13 @@ mod tests {
                 Place::new(hg.center.x, hg.center.y, hg.center.z).with_yaw_deg(hg.normal.x.atan2(hg.normal.z).to_degrees()),
             );
         }
+        if let Some(spot) = plan.title_spot(Some(0)) {
+            let m = crate::lettering::text_mesh(crate::lettering::TITLE_FONT, "GALLERY OF JUNE", spot.cap, 0.045, rgb(214, 170, 86)).unwrap();
+            let (a, _) = plan.edge(spot.edge);
+            let (d, n) = plan.edge_frame(spot.edge);
+            let w = a + d * spot.at - n * 0.005;
+            check.add("title", &m, Place::new(w.x, spot.base, w.y).with_yaw_deg(n.x.atan2(n.y).to_degrees()));
+        }
         let report = check.run();
         assert!(report.is_clean(), "{what}:\n{}", report.summary(25));
     }

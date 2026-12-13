@@ -104,3 +104,19 @@ See the landing sections below.
   same material, they cannot flicker).
 - Mouse and Q/E turning were mirrored; `walker::tests::a_negative_turn_faces_screen_right`.
 - `cargo test --release`: 29 passed; clippy `-D warnings` and fmt clean.
+
+## Landing 7 (Arnd's test round: speed, 3D titles, flicker, rugs), 2026-12-13
+
+- Flicker: the Engine keeps the 256 most important lamps a frame (by distance), and the rooms round
+  a hall held far more (every picture had a spot), so lamps switched as the camera moved. Now
+  `Palace::relight` keeps only the current room's picture lights; `lamps_most` in the verify report
+  and the check "lamps stay within the 256 the Engine lights". Made-up 15,001-photo library
+  (`/tmp/synth`): hall view 38 lamps, fullest gallery 183. The per-room haze (which drew the lamp
+  cones in the air) is removed.
+- 3D titles: `lettering::tests::letters_are_solid_and_centred`, `plan::title_tests`, and the title
+  is in `build::tests::room_parts_never_z_fight`. Shot: `PALACE_VIEW=title`.
+- Rugs: `palace::rug_tests`.
+- z-fighting scans with the titles and new rugs: sample library hall and gallery, made-up library
+  hall and gallery: 0 fighting pairs.
+- `cargo test --release`: 30 passed; clippy `-D warnings` and fmt clean.
+- Not yet seen: Arnd's screenshot of the flicker through a door (asked for it).

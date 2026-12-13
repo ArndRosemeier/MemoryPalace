@@ -498,3 +498,89 @@ mod every_count {
         assert_eq!(bad, 0);
     }
 }
+
+/// Where a room's name goes: high on a wall, above whatever hangs there and
+/// below the cornice.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct TitleSpot {
+    pub edge: usize,
+    /// Distance of the middle of the lettering from the edge's start.
+    pub at: f32,
+    /// Height of the baseline and of the capitals (m).
+    pub base: f32,
+    pub cap: f32,
+    /// Longest the lettering may run along the wall.
+    pub room: f32,
+}
+
+impl Plan {
+    /// The wall for the room's name: the one with the most free band
+    /// between its pictures (or doors) and the cornice, preferring the wall
+    /// that faces the visitor coming in through door `entry`.
+    pub fn title_spot(&self, entry: Option<usize>) -> Option<TitleSpot> {
+        let cornice = self.height - 0.55;
+        let facing = entry.map(|k| {
+            let (_, n) = self.edge_frame(self.doors[k].edge);
+            -n
+        });
+        let mut best: Option<(f32, TitleSpot)> = None;
+        for e in 0..self.floor.len() {
+            let (a, _) = self.edge(e);
+            let (_, n) = self.edge_frame(e);
+            let len = self.edge_len(e);
+            if len < 3.0 {
+                continue;
+            }
+            // The top of what is on this wall: picture frames with their
+            // lights, door surrounds.
+            let mut top: f32 = 0.0;
+            for hg in &self.hung {
+                let p = Vec2::new(hg.center.x, hg.center.z) - a;
+                if p.dot(n).abs() < 0.3 && Vec2::new(hg.normal.x, hg.normal.z).dot(n) > 0.9 {
+                    top = top.max(hg.center.y + hg.h * 0.5 + MAT + FRAME + 0.3);
+                }
+            }
+            if self.doors.iter().any(|dr| dr.edge == e) {
+                top = top.max(DOOR_H + 0.62);
+            }
+            let band = cornice - top - 0.15;
+            let cap = (band * 0.7).min(0.75);
+            if cap < 0.28 {
+                continue;
+            }
+            let base = top + 0.15 + (band - cap) * 0.5;
+            let bonus = facing.map_or(0.0, |f| f.dot(n).max(0.0) * 0.3);
+            let score = cap + bonus + len * 0.005;
+            let spot = TitleSpot { edge: e, at: len * 0.5, base, cap, room: len - 1.2 };
+            if best.is_none_or(|(s, _)| score > s) {
+                best = Some((score, spot));
+            }
+        }
+        best.map(|(_, s)| s)
+    }
+}
+
+#[cfg(test)]
+mod title_tests {
+    use super::*;
+
+    #[test]
+    fn a_name_fits_between_the_pictures_and_the_cornice() {
+        let aspects = [1.5f32; 24];
+        let p = plan_room(&Needs { aspects: &aspects, child_doors: 0, has_back_door: true });
+        let s = p.title_spot(Some(0)).expect("a wall for the name");
+        assert!(s.base + s.cap <= p.height - 0.55 + 1e-3);
+        for hg in &p.hung {
+            let on_wall = {
+                let (a, _) = p.edge(s.edge);
+                let (_, n) = p.edge_frame(s.edge);
+                (Vec2::new(hg.center.x, hg.center.z) - a).dot(n).abs() < 0.3
+            };
+            if on_wall {
+                assert!(hg.center.y + hg.h * 0.5 + MAT + FRAME < s.base, "letters over a picture");
+            }
+        }
+        let hall = plan_room(&Needs { aspects: &[], child_doors: 6, has_back_door: false });
+        assert!(hall.title_spot(None).is_some());
+    }
+}

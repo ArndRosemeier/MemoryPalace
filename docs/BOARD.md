@@ -4,13 +4,10 @@ One screen, overwritten in place.
 
 ## Now
 
-- 2026-12-13: polish pass landed (Arnd: "This is meant to be a showpiece app."): panelled,
-  corniced, coffered rooms with carved doors, deep gilt frames, sconces, haze, grade, rugs,
-  brass door plates, a colour per gallery, a title card on entering a room, fading key hints,
-  a breathing selection outline, sizes and sounds in edit mode. Shots in
-  `/mnt/project-files/palace/shots/polish/`.
-- The crash after the first scan is fixed (portal recursion 1, Engine #388). Waiting for Arnd
-  to try start.bat on his library.
+- 2026-12-13: Arnd's test round: walking twice as fast, room names as gilt 3D capitals, the lamp
+  flicker fixed (lamp budget), rugs in proportion; earlier the same day all z-fighting found and
+  fixed (`PALACE_ZFIGHT=1`) and mouse turning un-mirrored. Waiting for Arnd's screenshot of the
+  flicker through a door to confirm it is gone.
 - Open questions for Arnd: per-wall finishes or per room (now per room); a denser hang when
   a room shrinks below its pictures (now: two rows, then refuse with a reason).
 
