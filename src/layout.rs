@@ -1,5 +1,7 @@
 //! From a library to a tree of rooms.
 //!
+//! The entrance hall opens into one wing per way of sorting ([`Sort`]):
+//! the same pictures by their folders, and by the month they were taken.
 //! Leaves are galleries of media; inner rooms are halls with a door to each
 //! child. The grouping must work for any folder: one sorted into folders
 //! (each folder that holds media becomes a gallery), one flat folder (media
@@ -16,10 +18,38 @@ pub const MAX_DOORS: usize = 10;
 /// Media in one gallery before it continues in a next room.
 pub const MAX_PER_ROOM: usize = 160;
 
+/// A way of sorting the library into rooms; each is a wing off the
+/// entrance hall.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Sort {
+    /// Galleries by the folders the files lie in (loose files by month).
+    Folder,
+    /// Galleries by the month a picture was taken (or its file was made).
+    Month,
+}
+
+impl Sort {
+    /// Every wing, in the order of the doors in the entrance hall.
+    pub const ALL: [Sort; 2] = [Sort::Folder, Sort::Month];
+
+    pub fn hall_name(self) -> &'static str {
+        match self {
+            Sort::Folder => "Folders",
+            Sort::Month => "Months",
+        }
+    }
+}
+
 /// One room of the palace.
 #[derive(Clone, Debug)]
 pub struct Node {
     pub name: String,
+    /// The wing this room belongs to (`None`: the entrance hall).
+    pub wing: Option<Sort>,
+    /// Whether the name is part of the saved-shape key of the rooms below
+    /// (the folder wing's hall is not, so shapes saved before the wings
+    /// existed stay with their rooms).
+    pub keyed: bool,
     /// Child rooms behind doors (halls only).
     pub children: Vec<usize>,
     /// Media hung on the walls (indices into the library), in time order.
@@ -44,16 +74,49 @@ struct Group {
 }
 
 pub fn build(lib: &Library) -> Tree {
-    let groups = group(lib);
-    let mut tree = Tree { nodes: vec![Node { name: "Entrance hall".into(), children: vec![], items: vec![], parent: None }] };
-    let leaves: Vec<usize> = groups.into_iter().map(|g| add_gallery(&mut tree, g)).collect();
-    attach(&mut tree, Tree::ROOT, leaves, lib, 0);
+    let mut tree = Tree { nodes: vec![Node::new("Entrance hall", None, None)] };
+    if lib.media.is_empty() {
+        return tree;
+    }
+    for sort in Sort::ALL {
+        let hall = tree.nodes.len();
+        tree.nodes.push(Node { keyed: sort != Sort::Folder, ..Node::new(sort.hall_name(), Some(sort), Some(Tree::ROOT)) });
+        tree.nodes[Tree::ROOT].children.push(hall);
+        let groups = match sort {
+            Sort::Folder => by_folder(lib),
+            Sort::Month => by_month(lib),
+        };
+        let leaves: Vec<usize> = groups.into_iter().map(|g| add_gallery(&mut tree, g, sort)).collect();
+        attach(&mut tree, hall, leaves, lib, 0, sort);
+    }
     tree
+}
+
+impl Node {
+    fn new(name: impl Into<String>, wing: Option<Sort>, parent: Option<usize>) -> Node {
+        Node { name: name.into(), wing, keyed: true, children: vec![], items: vec![], parent }
+    }
+}
+
+const MONTHS: [&str; 12] = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
+
+/// "March 2010".
+pub fn month_name(year: i64, month: u32) -> String {
+    format!("{} {year}", MONTHS[(month.clamp(1, 12) - 1) as usize])
+}
+
+/// One gallery per month, in time order.
+fn by_month(lib: &Library) -> Vec<Group> {
+    let mut months: BTreeMap<(i64, u32), Vec<usize>> = BTreeMap::new();
+    for (i, m) in lib.media.iter().enumerate() {
+        months.entry(year_month(m.time)).or_default().push(i);
+    }
+    months.into_iter().map(|((y, mo), items)| make_group(lib, month_name(y, mo), items)).collect()
 }
 
 /// Galleries by folder; media lying directly in the root are grouped by
 /// capture month. Sorted by time, then name.
-fn group(lib: &Library) -> Vec<Group> {
+fn by_folder(lib: &Library) -> Vec<Group> {
     let mut by_folder: BTreeMap<PathBuf, Vec<usize>> = BTreeMap::new();
     let mut loose: BTreeMap<(i64, u32), Vec<usize>> = BTreeMap::new();
     for (i, m) in lib.media.iter().enumerate() {
@@ -86,14 +149,14 @@ fn order(a: &Media, b: &Media) -> std::cmp::Ordering {
 }
 
 /// A gallery, continued in further rooms when it has too much to hang.
-fn add_gallery(tree: &mut Tree, g: Group) -> usize {
+fn add_gallery(tree: &mut Tree, g: Group, sort: Sort) -> usize {
     let parts: Vec<&[usize]> = g.items.chunks(MAX_PER_ROOM).collect();
     let n = parts.len();
     let first = tree.nodes.len();
     for (k, part) in parts.into_iter().enumerate() {
         let name = if n == 1 { g.name.clone() } else { format!("{} ({}/{})", g.name, k + 1, n) };
         let id = tree.nodes.len();
-        tree.nodes.push(Node { name, children: vec![], items: part.to_vec(), parent: None });
+        tree.nodes.push(Node { items: part.to_vec(), ..Node::new(name, Some(sort), None) });
         if k > 0 {
             // Each part opens into the next.
             tree.nodes[id - 1].children.push(id);
@@ -105,7 +168,7 @@ fn add_gallery(tree: &mut Tree, g: Group) -> usize {
 
 /// Hang `rooms` under `hall`, through intermediate halls when there are
 /// more than [`MAX_DOORS`].
-fn attach(tree: &mut Tree, hall: usize, rooms: Vec<usize>, lib: &Library, depth: usize) {
+fn attach(tree: &mut Tree, hall: usize, rooms: Vec<usize>, lib: &Library, depth: usize, sort: Sort) {
     if rooms.len() <= MAX_DOORS || depth > 6 {
         for r in rooms {
             tree.nodes[r].parent = Some(hall);
@@ -115,9 +178,9 @@ fn attach(tree: &mut Tree, hall: usize, rooms: Vec<usize>, lib: &Library, depth:
     }
     for (name, members) in split(tree, &rooms, lib) {
         let id = tree.nodes.len();
-        tree.nodes.push(Node { name, children: vec![], items: vec![], parent: Some(hall) });
+        tree.nodes.push(Node::new(name, Some(sort), Some(hall)));
         tree.nodes[hall].children.push(id);
-        attach(tree, id, members, lib, depth + 1);
+        attach(tree, id, members, lib, depth + 1, sort);
     }
 }
 
@@ -171,24 +234,49 @@ mod tests {
                     time: days_from_civil(y as i64, mo as i64, 10) * 86400,
                     bytes: 1,
                     live: None,
+                    gps: None,
                 })
                 .collect(),
             unreadable: vec![],
         }
     }
 
+    fn wing(t: &Tree, sort: Sort) -> usize {
+        t.nodes[0].children.iter().copied().find(|&c| t.nodes[c].wing == Some(sort)).expect("wing")
+    }
+
+    fn names(t: &Tree, hall: usize) -> Vec<&str> {
+        t.nodes[hall].children.iter().map(|&c| t.nodes[c].name.as_str()).collect()
+    }
+
+    #[test]
+    fn the_entrance_hall_opens_into_one_wing_per_sorting() {
+        let t = build(&lib(&[("a/1.jpg", 2010, 1)]));
+        assert_eq!(names(&t, 0), ["Folders", "Months"]);
+        assert!(!t.nodes[wing(&t, Sort::Folder)].keyed && t.nodes[wing(&t, Sort::Month)].keyed);
+        assert!(build(&lib(&[])).nodes.len() == 1, "an empty library is just the hall");
+    }
+
     #[test]
     fn folders_become_galleries() {
         let t = build(&lib(&[("a/1.jpg", 2010, 1), ("a/2.jpg", 2010, 2), ("b/3.jpg", 2012, 1)]));
-        assert_eq!(t.nodes[0].children.len(), 2);
-        assert_eq!(t.nodes[1].items.len(), 2);
+        let f = wing(&t, Sort::Folder);
+        assert_eq!(names(&t, f), ["a", "b"]);
+        assert_eq!(t.nodes[t.nodes[f].children[0]].items.len(), 2);
     }
 
     #[test]
     fn flat_folder_groups_by_month() {
         let t = build(&lib(&[("1.jpg", 2010, 1), ("2.jpg", 2010, 1), ("3.jpg", 2011, 5)]));
-        let names: Vec<&str> = t.nodes[0].children.iter().map(|&c| t.nodes[c].name.as_str()).collect();
-        assert_eq!(names, ["2010-01", "2011-05"]);
+        assert_eq!(names(&t, wing(&t, Sort::Folder)), ["2010-01", "2011-05"]);
+    }
+
+    #[test]
+    fn the_month_wing_ignores_folders() {
+        let t = build(&lib(&[("a/1.jpg", 2010, 1), ("b/2.jpg", 2010, 1), ("a/3.jpg", 2011, 5)]));
+        let m = wing(&t, Sort::Month);
+        assert_eq!(names(&t, m), ["January 2010", "May 2011"]);
+        assert_eq!(t.nodes[t.nodes[m].children[0]].items.len(), 2);
     }
 
     #[test]
@@ -202,7 +290,7 @@ mod tests {
         for n in &t.nodes {
             assert!(n.children.len() <= MAX_DOORS, "{} has {} doors", n.name, n.children.len());
         }
-        let leaves = t.nodes.iter().filter(|n| !n.items.is_empty()).count();
+        let leaves = t.nodes.iter().filter(|n| !n.items.is_empty() && n.wing == Some(Sort::Folder)).count();
         assert_eq!(leaves, 260);
     }
 }

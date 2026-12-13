@@ -8,6 +8,8 @@ One screen, overwritten in place.
   wall in view, mats as rings (light cones through doors), and two Engine fixes (PR #396): no
   black doorway, steadier bounce light; the app now really gets its 60° lens. Waiting for Arnd
   to try it.
+- 2026-12-13: the console made easier (tooltips, a crank each way, the facing plate lit) and the entrance hall furnished as a scientist's hall after new references (refs/hall2): shelves, cabinet, orrery, globe, telescope, palms, reading chair, maps, wheels, pipes, chandelier. Next: the Places wing (ledger 28).
+- 2026-12-13: the entrance hall's Jules Verne console (name drum, crank, lever, gauges), wings for Folders and Months with emblems over their doors, no folder dialog (last folder remembered). Next: the Places wing (map hall, wheel zoom, obelisk doors), see ledger 28.
 - Open questions for Arnd: per-wall finishes or per room (now per room); a denser hang when
   a room shrinks below its pictures (now: two rows, then refuse with a reason).
 

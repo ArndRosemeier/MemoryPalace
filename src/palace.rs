@@ -90,6 +90,8 @@ pub struct Props {
     /// Rug textures (generated with an image model, see docs/ASSETS.md),
     /// shared by every rug that shows them.
     rugs: Vec<engine::mesh::AlbedoMap>,
+    /// The entrance hall's furnishings.
+    hall: crate::furnish::HallKit,
 }
 
 impl Props {
@@ -104,6 +106,7 @@ impl Props {
                     Ok(engine::mesh::AlbedoMap { width: im.width(), height: im.height(), rgba: im.into_raw().into() })
                 })
                 .collect::<EngineResult<_>>()?,
+            hall: crate::furnish::HallKit::load()?,
         })
     }
 }
@@ -301,13 +304,16 @@ impl Palace {
         unreachable!("no free cell within 20 rings (at most 12 rooms exist at once)")
     }
 
-    /// A room's key in the database: the names from the entrance hall down,
-    /// so a shape stays with its room across rescans.
+    /// A room's key in the database: the names from the entrance hall down
+    /// (leaving out halls that are not `keyed`), so a shape stays with its
+    /// room across rescans.
     pub fn room_key(&self, node: usize) -> String {
         let mut names = Vec::new();
         let mut at = Some(node);
         while let Some(n) = at {
-            names.push(self.tree.nodes[n].name.clone());
+            if n == node || self.tree.nodes[n].keyed {
+                names.push(self.tree.nodes[n].name.clone());
+            }
             at = self.tree.nodes[n].parent;
         }
         names.reverse();
@@ -331,7 +337,12 @@ impl Palace {
 
     fn planned(&self, node: usize) -> Plan {
         let n = &self.tree.nodes[node];
-        plan::plan_room(&Needs { aspects: &self.aspects(node), child_doors: n.children.len(), has_back_door: n.parent.is_some() })
+        let mut plan = plan::plan_room(&Needs { aspects: &self.aspects(node), child_doors: n.children.len(), has_back_door: n.parent.is_some() });
+        if node == Tree::ROOT {
+            // A cosier hall than the others, as in its reference (refs/hall2).
+            plan.height = crate::furnish::HALL_HEIGHT;
+        }
+        plan
     }
 
     /// The plan and look a room is built with: the visitor's shape when it
@@ -358,6 +369,9 @@ impl Palace {
     }
 
     fn first_look(&self, node: usize) -> Look {
+        if node == Tree::ROOT {
+            return Look::entrance();
+        }
         Look::for_room(&self.room_key(node), self.tree.nodes[node].items.is_empty())
     }
 
@@ -483,6 +497,14 @@ impl Palace {
             lamp_specs.extend(lights);
             title_at = Some(at);
         }
+        // The entrance hall is furnished as a scientist's hall (furnish.rs).
+        let mut solids = Vec::new();
+        if node == Tree::ROOT {
+            let f = crate::furnish::furnish(world, &self.props.hall, &plan, origin)?;
+            entities.extend(f.entities);
+            lamp_specs.extend(f.lamps);
+            solids = f.solids;
+        }
         let sconce_count = lamp_specs.len();
         // A brass picture light over every picture, each with its own warm cone.
         let mut light_places = Vec::new();
@@ -505,7 +527,8 @@ impl Palace {
             }
         }
         // Benches only where there is something to sit and look at.
-        let obstacles = if pictures.is_empty() { Vec::new() } else { self.place_benches(world, &plan, origin, &mut entities)? };
+        let mut obstacles = if pictures.is_empty() { Vec::new() } else { self.place_benches(world, &plan, origin, &mut entities)? };
+        obstacles.extend(solids);
         self.lay_rug(world, &plan, origin, node, &mut entities)?;
         let mut room = Room {
             node,
@@ -789,7 +812,9 @@ impl Palace {
                 let facing = to.dot(p.normal) > 0.0;
                 let px = p.h * focal_px / dist;
                 let tier = if !here || !facing || px < 170.0 { Tier::Small } else { Tier::Large };
-                if here && facing && px > 650.0 {
+                // Full size once it fills most of the screen's height (a
+                // close look fills 86% of it: at 720 lines that is 619 px).
+                if here && facing && px > 650f32.min(focal_px * 0.9) {
                     full_candidates.push((dist, node, i));
                 }
                 let priority = if here { dist } else { 1000.0 + dist };

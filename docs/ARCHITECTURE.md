@@ -24,6 +24,10 @@
 | A room's name in 3D | `Plan::title_spot` + `lettering::text_mesh`, placed by `palace::title` | screen title cards |
 | A door's name plate | `build::door_plate` at `build::plate_place` | floating `Label` text |
 | Find z-fighting | `PALACE_ZFIGHT=1` (whole world, `build::tests::zfight_rule`) and `build::tests::room_parts_never_z_fight` | fixing flicker by eye |
+| Remember what the app needs at the next start (the last folder) | `settings::Settings` (`settings.json` in `index::cache_base()`) | a file in the media folder |
+| List folders to choose a library from | `browse::Browser` | `read_dir` elsewhere |
+| Work the entrance hall's console (drum, crank, lever, gauges, wing emblems) | `console::Console::frame` (returns an `Action`); built by `Console::raise` from `console::Kit` | egui windows for choosing |
+| Paint plates and gauge faces | `engrave::plate`, `engrave::gauge_face` | text drawn on screen for things in the world |
 | Shoot fixed views for before/after pictures | `PALACE_VIEW=hall\|gallery\|closeup\|edit` via `tools/shoot_views.sh` | hand-placed cameras in tests |
 
 ## Modules
@@ -31,7 +35,12 @@
 - `main.rs`: stages (first-visit loading walk, walking), fades, walking input, HUD, demo script (walk, then a scripted edit).
 - `library.rs`: media kinds, scan (walkdir, parallel header reads, Live Photo pairing), EXIF.
 - `index.rs`: SQLite index (rusqlite, WAL), cache folder location.
-- `layout.rs`: grouping into a tree of halls and galleries.
+- `layout.rs`: grouping into a tree: one wing per `Sort` (Folders, Months) off the entrance hall, halls and galleries below.
+- `settings.rs`: the last folder, between starts.
+- `browse.rs`: the folder selector's listing (drives, the way up, subfolders; unreadable folders say why).
+- `console.rs`: the Jules Verne console in the entrance hall and the emblems over the wing doors.
+- `furnish.rs`: the entrance hall's furnishings (props from AssetGenerator `tools/props/hall.py`), placed by rules on wall runs clear of doors; their footprints are the room's obstacles.
+- `engrave.rs`: engraved brass plates and enamel gauge faces as pictures.
 - `plan.rs`: room polygons (CCW in x/z), doors, hanging, triangulation.
 - `build.rs`: room meshes (walls, dado panelling, skirting, stepped cornice, coffered ceiling, carved door surrounds, deep gilt frames, mats, wall sconces), finishes and texture layers.
 - `hud.rs`: fonts (Alegreya Sans, Cinzel, IM Fell English; OFL, in `assets/fonts/`), key hints that fade.

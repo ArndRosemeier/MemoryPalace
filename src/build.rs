@@ -476,6 +476,7 @@ pub fn finishes(surface: Surface) -> Vec<Finish> {
             fin("Warm stucco", F::Stucco, 2.0, rgb(214, 196, 168), 0.95),
             fin("Oak boards", M::Boards, 2.0, rgb(190, 154, 112), 0.6),
             fin("Limestone", F::Limestone, 3.0, rgb(255, 255, 255), 0.85),
+            fin("Dark oak", M::Boards, 2.0, rgb(112, 74, 46), 0.55),
             fin("Midnight blue", F::Plaster, 3.0, rgb(30, 40, 72), 0.9),
         ],
     }

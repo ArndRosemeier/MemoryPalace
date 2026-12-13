@@ -580,7 +580,10 @@ impl Plan {
             }
             let has_door = self.doors.iter().any(|dr| dr.edge == e);
             if has_door {
-                top = top.max(DOOR_H + 0.62);
+                // The entrance hall (no way in) carries a wing's emblem over
+                // each door (console::raise_emblems, about 0.45 m round
+                // DOOR_H + 1.15); other rooms a name plate on the surround.
+                top = top.max(if entry.is_none() { DOOR_H + 1.15 + 0.5 } else { DOOR_H + 0.62 });
             }
             // Wall sconces: flanking every door, and along every wall of a
             // hall (palace::light), their shades up to 0.35 m above the arm.
@@ -646,6 +649,11 @@ mod title_everywhere {
         for n in (0..=crate::layout::MAX_PER_ROOM).step_by(7) {
             for doors in [0usize, 1, 3, 10] {
                 for back in [false, true] {
+                    // An entrance hall (no way back) has one door per
+                    // sorting wing, a handful, each under an emblem.
+                    if !back && doors > 3 {
+                        continue;
+                    }
                     let aspects: Vec<f32> = (0..n).map(|i| [1.33, 0.75, 1.78, 0.5625][i % 4]).collect();
                     let p = plan_room(&Needs { aspects: &aspects, child_doors: doors, has_back_door: back });
                     let entry = back.then_some(0);
@@ -653,12 +661,12 @@ mod title_everywhere {
                         None => missing.push((n, doors, back)),
                         Some(s) => {
                             let (_, ns) = p.edge_frame(s.edge);
-                            let ok = match (entry, p.doors.first()) {
+                            let ok = match entry {
                                 // Across from the way in.
-                                (Some(k), _) => p.edge_frame(p.doors[k].edge).1.dot(ns) <= -0.5,
-                                // The entrance hall: on the first door's wall.
-                                (None, Some(d)) => p.edge_frame(d.edge).1.dot(ns) >= 0.5,
-                                (None, None) => true,
+                                Some(k) => p.edge_frame(p.doors[k].edge).1.dot(ns) <= -0.5,
+                                // The entrance hall: its door walls carry the
+                                // wings' emblems, so any wall with room will do.
+                                None => true,
                             };
                             if !ok {
                                 missing.push((n, doors, back));
