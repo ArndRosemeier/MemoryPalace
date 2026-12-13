@@ -35,6 +35,7 @@
 | `palace::rug_tests::a_big_room_gets_a_capped_number_of_real_lamps` | 160 pictures get at most 24 real lamps; a small room keeps one per picture |
 | `version::tests::the_changelog_starts_with_a_version_and_every_entry_has_notes` | the version under the medallion and What's new read from CHANGELOG.md |
 | `wallmap::tests::a_pin_splits_into_several_as_the_map_zooms_in` | one pin for two towns on the whole wall, two pins zoomed in, counts kept, none outside the window |
+| `palace::hall_tests::the_entrance_hall_may_grow_but_never_shrink` | the hall takes a bigger floor, refuses a smaller one or a lower ceiling |
 | `wallmap::tests::a_crop_takes_the_right_pixels` | wall map tiles are cut from the right part of the painted map |
 | `worldmap::tests::towns_are_named_only_closer_in_and_their_names_never_overlap` | no town names on the whole wall, capitals once zoomed in, no two names on top of each other |
 | `plan::tests::the_round_hall_holds_its_doors_and_is_counter_clockwise` | the map hall's shape |
@@ -241,3 +242,5 @@ See the landing sections below.
   buttons kept their fallback text (they link to the newest release either way).
 - Screenshots: the palace built from a folder of 70 Engine scene renders (with dates and GPS) at
   1920x1080, `tools/shoot_views.sh` views hall, hallwide, machine, gallery, closeup, title, edit, map.
+
+- Entrance hall editing: `PALACE_VIEW=hall PALACE_HALL_EDIT=1` pushes the wall ahead out twice at 3 s, then in three times: the reports `hall_edit_0..4` read ok until the hall would be smaller than built, then "The entrance hall cannot get smaller than it was built"; the console and furniture follow (shots 170, 250, 420). Use a fresh `PALACE_CACHE`: shapes are saved.

@@ -555,6 +555,14 @@ impl Palace {
             Ok(p) => p,
             Err(e) => return Ok(Err(e)),
         };
+        // The entrance hall may grow but never get smaller than built
+        // (Arnd): its console, machine and furniture are planned for that.
+        if node == Tree::ROOT {
+            let built = self.planned(node);
+            if let Err(e) = no_smaller_than(&plan, &built) {
+                return Ok(Err(e));
+            }
+        }
         let Some(room) = self.rooms.get(&node) else { return Ok(Err("no room here".into())) };
         let local = room.local(feet);
         if !plan.contains(local) || plan.wall_distance(local) < crate::walker::RADIUS + 0.05 {
@@ -1576,5 +1584,39 @@ mod rug_tests {
         // Only rooms past the cap get the pictures' own light.
         assert!(super::picture_glow(pics.len()) > 0.0);
         assert_eq!(super::picture_glow(12), 0.0);
+    }
+}
+
+/// `Err` when `plan` is lower than `built` or leaves out any of its floor.
+pub fn no_smaller_than(plan: &Plan, built: &Plan) -> Result<(), String> {
+    if plan.height < built.height - 0.01 {
+        return Err("The entrance hall cannot get lower than it was built".into());
+    }
+    let inside = |p: Vec2| plan.contains(p) || plan.wall_distance(p) < 0.02;
+    if !built.floor.iter().all(|&p| inside(p)) {
+        return Err("The entrance hall cannot get smaller than it was built".into());
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod hall_tests {
+    use super::*;
+
+    #[test]
+    fn the_entrance_hall_may_grow_but_never_shrink() {
+        let built = plan::plan_room(&Needs { aspects: &[], child_doors: 3, has_back_door: false });
+        let c = built.floor.iter().fold(Vec2::ZERO, |a, p| a + *p) / built.floor.len() as f32;
+        let scaled = |k: f32| {
+            let mut p = built.clone();
+            p.floor = built.floor.iter().map(|q| c + (*q - c) * k).collect();
+            p
+        };
+        assert!(no_smaller_than(&built, &built).is_ok());
+        assert!(no_smaller_than(&scaled(1.1), &built).is_ok());
+        assert!(no_smaller_than(&scaled(0.95), &built).is_err());
+        let mut low = built.clone();
+        low.height -= 0.5;
+        assert!(no_smaller_than(&low, &built).is_err());
     }
 }

@@ -120,7 +120,9 @@ struct App {
     /// Where the entrance hall stood when the console was raised: the hall
     /// is taken down when the visitor walks far off and built again,
     /// maybe in another place, and the console must follow it.
-    console_hall: Option<Vec3>,
+    /// The entrance hall the console and machine stand in: where it was
+    /// built and its floor (a reshape moves them too).
+    console_hall: Option<(Vec3, Vec<Vec2>, f32)>,
     /// The Places wing's map hall (floor map, zoom, obelisk doors).
     map: maproom::MapRoom,
     /// A folder the console asked to open, waiting for the fade to black.
@@ -408,7 +410,7 @@ impl App {
         if let Some(mut c) = self.console.take() {
             c.clear(world);
         }
-        self.console_hall = palace.rooms.get(&Tree::ROOT).map(|r| r.origin);
+        self.console_hall = hall_key(palace);
         self.console = Some(console::Console::raise(world, &self.kit, palace, self.root.as_deref())?);
         if let Some(mut m) = self.machine.take() {
             m.clear(world);
@@ -583,7 +585,7 @@ impl App {
                     palace.stop_video(world);
                     self.editor.set_on(world, false);
                     palace.ensure_around(world, Tree::ROOT)?;
-                    let hall_at = palace.rooms.get(&Tree::ROOT).map(|r| r.origin);
+                    let hall_at = hall_key(palace);
                     if hall_at != self.console_hall {
                         self.raise_console(world, palace)?;
                     }
@@ -624,6 +626,29 @@ impl App {
                 if v == View::Hall {
                     *walker = self.start_pose(palace);
                     walker.turn(0.0, -18.0);
+                }
+            }
+            // PALACE_HALL_EDIT=1 (verify runs, view hall): at 3 s the wall
+            // ahead is pushed out twice, then pulled in three times.
+            if v == View::Hall && engine::env::flag("PALACE_HALL_EDIT", false) {
+                let steps = [3.0f32, 3.5, 4.5, 5.0, 5.5];
+                if let Some(k) = steps.iter().position(|&t| frame.time > t && frame.time - frame.dt <= t) {
+                    let (eye, (yaw, pitch)) = (walker.eye(), walker.view());
+                    let look = Vec3::new(
+                        yaw.to_radians().sin() * pitch.to_radians().cos(),
+                        pitch.to_radians().sin(),
+                        yaw.to_radians().cos() * pitch.to_radians().cos(),
+                    );
+                    if k == 0 {
+                        self.editor.set_on(world, true);
+                        let shape = palace.shape_of(palace.current);
+                        let flat = Vec3::new(look.x, 0.0, look.z).normalize();
+                        self.editor.selected = edit::pick(&shape, eye - palace.rooms[&palace.current].origin, flat).map(|h| h.0).into_iter().collect();
+                        world.report("hall_edit_picked", format!("{:?}", self.editor.selected));
+                    }
+                    let flat = Vec3::new(look.x, 0.0, look.z).normalize();
+                    let r = self.editor.nudge(world, palace, walker.feet, eye, flat, k < 2, edit::STEP, frame.time)?;
+                    world.report(format!("hall_edit_{k}"), r.err().unwrap_or_else(|| "ok".into()));
                 }
             }
             match (v, std::env::var("PALACE_SWEEP").as_deref()) {
@@ -672,7 +697,7 @@ impl App {
         // Taken down with it (else the console, its door emblems and the
         // settings machine stood on in whatever room was built in the hall's
         // place: Arnd found the console in a December gallery).
-        let hall_at = palace.rooms.get(&Tree::ROOT).map(|r| r.origin);
+        let hall_at = hall_key(palace);
         if hall_at != self.console_hall {
             if hall_at.is_some() {
                 self.raise_console(world, palace)?;
@@ -930,6 +955,11 @@ fn setup_scene(world: &mut World) {
 /// Stand in the middle of the entrance hall facing its first door.
 fn start_pose(palace: &Palace) -> Walker {
     start_pose_in(palace, Tree::ROOT)
+}
+
+/// The entrance hall as built now: origin, floor and height.
+fn hall_key(palace: &Palace) -> Option<(Vec3, Vec<Vec2>, f32)> {
+    palace.rooms.get(&Tree::ROOT).map(|r| (r.origin, r.plan.floor.clone(), r.plan.height))
 }
 
 /// Stand in the middle of a built room facing its first door.
