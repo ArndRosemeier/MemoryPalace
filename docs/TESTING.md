@@ -177,5 +177,5 @@ See the landing sections below.
 - Months: `layout::tests::a_year_hall_has_a_door_for_each_month_with_pictures`, `many_years_split_into_decades`.
 - Places, own synthetic folder `/tmp/geomedia` (79 JPEGs with EXIF GPS round 12 cities, 3 without): `PALACE_VIEW=map` passed with 4 doors
   (Reykjavík, Porto and 7 more; Cape Town; Tokyo; Sydney); `PALACE_MAP_OPEN=1` shows the Cape Town gallery through the open door;
-  `PALACE_MAP_SELECT=-12,35,25,62` lays Europe on the floor (doors Paris, Berlin and Hamburg, Rome and Munich, ...); `PALACE_MAP_YAW=78.5 PALACE_MAP_BACK=-10.5 PALACE_MAP_PITCH=8` stands 3.5 m from the wall map (tiles repainted finer, rivers show). With and without a selection. `PALACE_ZFIGHT=1` on `map` and `hall`: 0 fighting pairs.
+  `PALACE_MAP_SELECT=-12,35,25,62` lays Europe on the floor (doors Paris, Berlin and Hamburg, Rome and Munich, ...); `PALACE_MAP_YAW=78.5 PALACE_MAP_BACK=-10.5 PALACE_MAP_PITCH=8` stands 3.5 m from the wall map (tiles repainted finer, rivers show). With and without a selection. `PALACE_MAP_OPEN=1 PALACE_MAP_TRIP=1` (a door of a few hundred pictures) goes two rooms deep and back: check "the map hall stays standing behind its door". `PALACE_ZFIGHT=1` on `map` and `hall`: 0 fighting pairs.
 - Not run: a walk through an obelisk door in a verify run (by hand on Arnd's PC), the 1800-frame demo.

@@ -147,10 +147,12 @@ pub struct Palace {
     pub notice: Option<String>,
     /// Lamps switched on now (verify report; under `LAMP_BUDGET`).
     pub lamps_on: usize,
+    /// Brightness set on the settings machine: (picture lights, room lamps).
+    pub light_levels: (f32, f32),
     /// The open free-standing door of the map hall, if any.
     side: Option<SideDoor>,
     /// The first tree node of the open map door's rooms (all after it are its).
-    side_first: Option<usize>,
+    pub side_first: Option<usize>,
 }
 
 #[derive(Default, Clone, Copy, serde::Serialize)]
@@ -187,6 +189,7 @@ impl Palace {
             db,
             notice,
             lamps_on: 0,
+            light_levels: (1.0, 1.0),
             side: None,
             side_first: None,
             props,
@@ -289,7 +292,15 @@ impl Palace {
                 wanted.push(s.gallery);
             }
         }
-        let keep: HashSet<usize> = wanted.iter().copied().collect();
+        let mut keep: HashSet<usize> = wanted.iter().copied().collect();
+        // Behind an obelisk door (in its gallery or the halls past it) the map
+        // hall stays standing: built again, it would lose the free-standing
+        // door and its obelisks, and the way back led into the dark (Arnd).
+        if let (Some(s), Some(first)) = (&self.side, self.side_first) {
+            if center >= first {
+                keep.insert(s.hall);
+            }
+        }
         let gone: Vec<usize> = self.rooms.keys().copied().filter(|k| !keep.contains(k)).collect();
         for g in gone {
             self.take_down(world, g, false);
@@ -316,6 +327,7 @@ impl Palace {
     /// sconces.
     pub fn relight(&mut self, world: &mut World, fade: bool) -> EngineResult<()> {
         let current = self.current;
+        let levels = self.light_levels;
         let want_of = |r: &Room, sconces: bool| -> usize {
             if r.node == current {
                 r.lamp_specs.len()
@@ -338,6 +350,7 @@ impl Palace {
             r.lit_age = if fade { 0.0 } else { LIGHT_FADE };
             for (i, spec) in r.lamp_specs[..want].iter().enumerate() {
                 let mut lamp = *spec;
+                lamp.intensity *= if i < r.sconce_count { levels.1 } else { levels.0 };
                 // The current room's picture lights fade up (tick_lights).
                 if fade && i >= r.sconce_count {
                     lamp.intensity = 0.0;
@@ -346,6 +359,21 @@ impl Palace {
             }
         }
         self.lamps_on = total(sconces, &self.rooms);
+        Ok(())
+    }
+
+    /// New brightness from the settings machine, shown at once on every lamp that is on.
+    #[allow(dead_code)] // the settings machine (next commit) turns these
+    pub fn set_light_levels(&mut self, world: &mut World, pictures: f32, rooms: f32) -> EngineResult<()> {
+        self.light_levels = (pictures, rooms);
+        for r in self.rooms.values() {
+            let k = if r.lit_age >= LIGHT_FADE { 1.0 } else { 0.0 };
+            for (i, (id, spec)) in r.lit.iter().zip(&r.lamp_specs).enumerate() {
+                let mut lamp = *spec;
+                lamp.intensity *= if i < r.sconce_count { rooms } else { pictures * k };
+                world.set_lamp(*id, lamp)?;
+            }
+        }
         Ok(())
     }
 
@@ -360,7 +388,7 @@ impl Palace {
         let k = k * k * (3.0 - 2.0 * k);
         for (id, spec) in r.lit.iter().zip(&r.lamp_specs).skip(r.sconce_count) {
             let mut lamp = *spec;
-            lamp.intensity *= k;
+            lamp.intensity *= k * self.light_levels.0;
             world.set_lamp(*id, lamp)?;
         }
         Ok(())

@@ -1,4 +1,5 @@
-//! What the app remembers between starts: the last library opened.
+//! What the app remembers between starts: the last library opened, and
+//! what the visitor set on the settings machine in the entrance hall.
 //!
 //! A small JSON file in the app's own folder ([`crate::index::cache_base`]),
 //! never in the media folder.
@@ -6,10 +7,29 @@
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct Settings {
     /// The library opened last; opened again at the next start.
     pub folder: Option<PathBuf>,
+    /// Brightness of the lights over the pictures (0 off .. 2, 1 as built).
+    pub picture_lights: f32,
+    /// Brightness of the wall lamps and chandeliers (0.2 .. 2).
+    pub room_lights: f32,
+    /// Walking speed, times the usual (0.5 .. 2.5).
+    pub walk_speed: f32,
+    /// How fast the right mouse turns the view, times the usual (0.3 .. 2.5).
+    pub look_speed: f32,
+    /// Wait for the screen's refresh (no tearing, less heat).
+    pub vsync: bool,
+    /// Rendering quality: 0 low, 1 medium, 2 high.
+    pub quality: u8,
+}
+
+impl Default for Settings {
+    fn default() -> Settings {
+        Settings { folder: None, picture_lights: 1.0, room_lights: 1.0, walk_speed: 1.0, look_speed: 1.0, vsync: false, quality: 2 }
+    }
 }
 
 impl Settings {
@@ -48,9 +68,13 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("palace-settings-{}", std::process::id()));
         let path = dir.join("settings.json");
         assert_eq!(Settings::load_from(&path).unwrap(), Settings::default());
-        let s = Settings { folder: Some(PathBuf::from("/photos")) };
+        let s = Settings { folder: Some(PathBuf::from("/photos")), walk_speed: 1.8, vsync: true, ..Settings::default() };
         s.save_to(&path).unwrap();
         assert_eq!(Settings::load_from(&path).unwrap(), s);
+        // A file from before the settings machine still opens, with defaults.
+        std::fs::write(&path, r#"{ "folder": "/old" }"#).unwrap();
+        let old = Settings::load_from(&path).unwrap();
+        assert_eq!((old.folder, old.walk_speed, old.quality), (Some(PathBuf::from("/old")), 1.0, 2));
         std::fs::write(&path, "{ not json").unwrap();
         assert!(Settings::load_from(&path).is_err());
         let _ = std::fs::remove_dir_all(dir);

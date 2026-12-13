@@ -76,9 +76,9 @@ pub struct Kit {
     month: ModelScene,
     globe: ModelScene,
     faces: [Mesh; 2],
-    click: Sound,
-    clunk: Sound,
-    whirr: Sound,
+    pub click: Sound,
+    pub clunk: Sound,
+    pub whirr: Sound,
 }
 
 impl Kit {
@@ -840,7 +840,7 @@ impl Console {
     }
 }
 
-fn show_tip(ctx: &engine::egui::Context, text: &str) {
+pub fn show_tip(ctx: &engine::egui::Context, text: &str) {
     use engine::egui;
     let Some(at) = ctx.input(|i| i.pointer.hover_pos()) else { return };
     egui::Area::new(egui::Id::new("console tip")).order(egui::Order::Tooltip).fixed_pos(egui::pos2(at.x + 18.0, at.y + 14.0)).interactable(false).show(

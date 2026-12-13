@@ -88,6 +88,8 @@ pub struct MapRoom {
     doors_for: Option<(u32, DVec2)>,
     /// Index of the obelisk whose door is open.
     opened: Option<usize>,
+    /// Where the hall stood when `PALACE_MAP_TRIP` set out.
+    trip: Option<Vec3>,
 }
 
 impl MapRoom {
@@ -110,6 +112,7 @@ impl MapRoom {
             obelisks: Vec::new(),
             doors_for: None,
             opened: None,
+            trip: None,
             lamps: Vec::new(),
             ghost: None,
         })
@@ -309,6 +312,27 @@ impl MapRoom {
             });
             if let Some(k) = near {
                 self.open_door(world, palace, node, k)?;
+            }
+        }
+        // PALACE_MAP_TRIP=1 (verify runs, with PALACE_MAP_OPEN=1 on a door of
+        // a few hundred pictures): go two rooms deep behind the open door and
+        // back; the hall must still stand where it stood, with its door.
+        if std::env::var("PALACE_MAP_TRIP").as_deref() == Ok("1") {
+            if let Some(first) = palace.side_first {
+                let at = *self.trip.get_or_insert(palace.rooms[&node].origin);
+                let deep = palace.tree.nodes[first].children.first().copied().unwrap_or(first);
+                let step = |t: f32| frame.time > t && frame.time - frame.dt <= t;
+                if step(4.0) {
+                    palace.ensure_around(world, deep)?;
+                } else if step(6.0) {
+                    palace.ensure_around(world, first)?;
+                } else if step(8.0) {
+                    palace.ensure_around(world, node)?;
+                }
+                if frame.time > 8.5 {
+                    let still = palace.rooms.get(&node).is_some_and(|r| r.origin == at && r.doors.iter().any(|d| d.target == first));
+                    world.check("the map hall stays standing behind its door", still && !self.lamps.is_empty());
+                }
             }
         }
         // A click on an obelisk opens it.
