@@ -123,6 +123,8 @@ impl Kit {
 pub enum Action {
     /// Open this folder as the palace's library.
     Open(PathBuf),
+    /// Read every file of the open folder again (asked and confirmed).
+    Rescan,
 }
 
 /// A part the mouse can work.
@@ -179,6 +181,9 @@ pub struct Console {
     inside: std::collections::HashMap<PathBuf, usize>,
     wheel: f32,
     needle: [f32; 2],
+    /// The lever was pulled on the folder that is open: the question
+    /// "read it all again?" is up, at this screen point.
+    asking: Option<(f32, f32)>,
     /// Reported for verify runs: what the console last did.
     pub last: &'static str,
 }
@@ -217,6 +222,7 @@ impl Console {
             inside: std::collections::HashMap::new(),
             wheel: 0.0,
             needle: [engrave::pictures_angle(0), -engrave::SWEEP_DEG * 0.5],
+            asking: None,
             last: "",
         };
         con.pos = con.browser.sel as f32;
@@ -513,7 +519,26 @@ impl Console {
         let input = &frame.input;
         let mut action = None;
         let (o, d) = world.cursor_ray(frame);
-        let hover = if free && !input.mouse_down(MouseButton::Right) { self.pick(o, d) } else { None };
+        // While the rescan question is up, it alone takes the mouse (also the
+        // frame it is answered in).
+        let was_asking = self.asking.is_some();
+        if self.asking.is_some() {
+            match self.ask_rescan(frame) {
+                Some(true) => {
+                    self.asking = None;
+                    self.last = "rescan";
+                    world.play_sound(&kit.whirr, PlaySound::at(self.world(LEVER)));
+                    action = Some(Action::Rescan);
+                }
+                Some(false) => {
+                    self.asking = None;
+                    self.last = "kept";
+                }
+                None if !free => self.asking = None,
+                None => {}
+            }
+        }
+        let hover = if free && !was_asking && !input.mouse_down(MouseButton::Right) { self.pick(o, d) } else { None };
         self.hover = hover;
         let ear = self.world(AXLE + Vec3::Z * 0.4);
         if let Some(h) = hover {
@@ -572,6 +597,15 @@ impl Console {
                 self.fired = true;
                 world.play_sound(&kit.clunk, PlaySound::at(lever_at));
                 match self.browser.chosen() {
+                    Some(p) if Some(&p) == self.current.as_ref() => {
+                        if readings.working {
+                            self.last = "busy";
+                        } else {
+                            let at = frame.ui.ctx().input(|i| i.pointer.hover_pos()).map_or((200.0, 200.0), |p| (p.x, p.y));
+                            self.asking = Some(at);
+                            self.last = "asking";
+                        }
+                    }
                     Some(p) => {
                         self.last = "opened";
                         action = Some(Action::Open(p));
@@ -662,6 +696,12 @@ impl Console {
             Control::Crank => "Click: turn on\nThe mouse wheel turns the drum too".into(),
             Control::CrankBack => "Click: turn back\nThe mouse wheel turns the drum too".into(),
             Control::Lever => match self.browser.chosen() {
+                Some(p) if Some(&p) == self.current.as_ref() => {
+                    format!(
+                        "\"{}\" is open now\nPull: offers to read every file again (rescan)",
+                        p.file_name().map_or_else(|| p.display().to_string(), |n| n.to_string_lossy().into_owned())
+                    )
+                }
                 Some(p) => format!("Pull: walk through \"{}\"", p.file_name().map_or_else(|| p.display().to_string(), |n| n.to_string_lossy().into_owned())),
                 None => "Turn to a folder first".into(),
             },
@@ -755,6 +795,49 @@ fn face_mesh(dial: engrave::Dial) -> EngineResult<Mesh> {
 }
 
 /// A small brass-edged note beside the mouse.
+impl Console {
+    /// The rescan question, in the tooltip's brass and dark wood: Some(true)
+    /// rescan, Some(false) keep (also Escape), None not answered yet.
+    fn ask_rescan(&self, frame: &Frame) -> Option<bool> {
+        use engine::egui;
+        let (x, y) = self.asking?;
+        let ctx = frame.ui.ctx();
+        if ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
+            return Some(false);
+        }
+        let name = self.current.as_ref().and_then(|p| p.file_name()).map_or_else(|| "this folder".to_string(), |n| format!("\"{}\"", n.to_string_lossy()));
+        let gold = egui::Color32::from_rgb(196, 152, 72);
+        let ink = egui::Color32::from_rgb(240, 224, 190);
+        let mut answer = None;
+        egui::Area::new(egui::Id::new("console rescan")).order(egui::Order::Foreground).fixed_pos(egui::pos2(x + 18.0, y - 40.0)).show(ctx, |ui| {
+            egui::Frame::new()
+                .fill(egui::Color32::from_rgba_unmultiplied(28, 20, 12, 242))
+                .stroke(egui::Stroke::new(1.5_f32, gold))
+                .corner_radius(4.0)
+                .inner_margin(egui::Margin::symmetric(14, 10))
+                .show(ui, |ui| {
+                    ui.label(egui::RichText::new(format!("{name} is open and up to date.")).size(16.0).color(ink));
+                    ui.label(egui::RichText::new("Read every file again (rescan)?").size(16.0).color(ink));
+                    ui.add_space(6.0);
+                    ui.horizontal(|ui| {
+                        let button = |t: &str| {
+                            egui::Button::new(egui::RichText::new(t).size(15.0).color(ink))
+                                .fill(egui::Color32::from_rgb(70, 48, 22))
+                                .stroke(egui::Stroke::new(1.0_f32, gold))
+                        };
+                        if ui.add(button("Rescan")).clicked() {
+                            answer = Some(true);
+                        }
+                        if ui.add(button("Keep as it is")).clicked() {
+                            answer = Some(false);
+                        }
+                    });
+                });
+        });
+        answer
+    }
+}
+
 fn show_tip(ctx: &engine::egui::Context, text: &str) {
     use engine::egui;
     let Some(at) = ctx.input(|i| i.pointer.hover_pos()) else { return };
@@ -814,6 +897,7 @@ mod tests {
             inside: Default::default(),
             wheel: 0.0,
             needle: [0.0; 2],
+            asking: None,
             last: "",
         };
         // From where a visitor stands at the desk, at eye height.

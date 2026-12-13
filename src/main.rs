@@ -57,13 +57,14 @@ struct Scan {
 }
 
 impl Scan {
-    fn start(root: PathBuf, db: PathBuf) -> EngineResult<Scan> {
+    /// `fresh`: read every file again (a rescan), not only new and changed ones.
+    fn start(root: PathBuf, db: PathBuf, fresh: bool) -> EngineResult<Scan> {
         let progress = Arc::new(AtomicUsize::new(0));
         let found = Arc::new(Mutex::new(Vec::new()));
         let result = Arc::new(Mutex::new(None));
         let (p, f, r) = (progress.clone(), found.clone(), result.clone());
         engine::parallel::spawn_background("library-scan", move || {
-            let out = Index::open(&db).and_then(|index| Library::scan(&root, &index, &p, &f));
+            let out = Index::open(&db).and_then(|index| Library::scan(&root, &index, fresh, &p, &f));
             *r.lock().expect("scan result lock") = Some(out);
         })
         .map_err(|e| EngineError::InvalidValue(format!("cannot start the library scan: {e}")))?;
@@ -110,6 +111,10 @@ struct App {
     fade: Option<Fade>,
     /// Shown on screen when something went wrong that the visitor should know.
     notice: Option<String>,
+    /// The running scan was asked for at the console (reads every file).
+    full_rescan: bool,
+    /// Seconds left to say a rescan found nothing new.
+    rescan_done: f32,
     demo: bool,
     /// The first scan's library, held during the fade into the palace.
     pending_first: Option<Library>,
@@ -187,6 +192,8 @@ fn main() -> EngineResult<()> {
         stage: None,
         fade: None,
         notice: settings_problem.or(root_problem),
+        full_rescan: false,
+        rescan_done: 0.0,
         demo,
         pending_first: None,
         props: std::rc::Rc::new(palace::Props::load()?),
@@ -270,12 +277,15 @@ impl App {
         drop(index);
         match known {
             Some(lib) => {
-                let rescan = Some(Scan::start(root, self.db())?);
+                let rescan = Some(Scan::start(root, self.db(), false)?);
                 self.enter_palace(world, lib, rescan)
             }
-            None => {
-                Ok(Stage::Loading { corridor: Corridor::new(), loader: Loader::new(self.cache.clone()), scan: Scan::start(root, self.db())?, started: 0.0 })
-            }
+            None => Ok(Stage::Loading {
+                corridor: Corridor::new(),
+                loader: Loader::new(self.cache.clone()),
+                scan: Scan::start(root, self.db(), false)?,
+                started: 0.0,
+            }),
         }
     }
 
@@ -410,8 +420,10 @@ impl App {
         if let Some(scan) = rescan {
             if let Some(result) = scan.take() {
                 *rescan = None;
+                let full = std::mem::take(&mut self.full_rescan);
                 match result {
                     Ok(lib) if !lib.same_as(&palace.lib) => *pending = Some(lib),
+                    Ok(_) if full => self.rescan_done = 6.0,
                     Ok(_) => {}
                     Err(e) => self.notice = Some(format!("Could not look for changes: {e}")),
                 }
@@ -486,11 +498,18 @@ impl App {
         if let Some(c) = self.console.as_mut() {
             let free = palace.current == Tree::ROOT && !self.editor.on && !walker.focused() && self.fade.is_none();
             let readings = console::Readings { pictures: palace.lib.media.len(), working: rescan.is_some() || pending.is_some() };
-            if let Some(console::Action::Open(folder)) = c.frame(world, frame, &self.kit, &readings, free)? {
-                if self.fade.is_none() {
+            match c.frame(world, frame, &self.kit, &readings, free)? {
+                Some(console::Action::Open(folder)) if self.fade.is_none() => {
                     self.opening = Some(folder);
                     self.fade = Some(Fade { t: 0.0, swapped: false });
                 }
+                Some(console::Action::Rescan) if rescan.is_none() && pending.is_none() => {
+                    if let Some(root) = self.root.clone() {
+                        *rescan = Some(Scan::start(root, self.db(), true)?);
+                        self.full_rescan = true;
+                    }
+                }
+                _ => {}
             }
         }
         if let Some(n) = &palace.notice {
@@ -509,7 +528,12 @@ impl App {
             frame.ui.text_styled(Anchor::TopRight, format!("Loading {loading} pictures"), 14.0, rgb(190, 180, 165));
         }
         if rescan.is_some() {
-            frame.ui.text_styled(Anchor::TopRight, "Looking for changes...", 14.0, rgb(190, 180, 165));
+            let what = if self.full_rescan { "Reading every file again..." } else { "Looking for changes..." };
+            frame.ui.text_styled(Anchor::TopRight, what, 14.0, rgb(190, 180, 165));
+        }
+        if self.rescan_done > 0.0 {
+            self.rescan_done -= frame.dt;
+            frame.ui.text_styled(Anchor::TopRight, "Rescan finished: nothing changed", 14.0, rgb(190, 180, 165));
         }
         if pending.is_some() {
             frame.ui.text_styled(Anchor::TopRight, "Your library changed: it updates when you are back in the entrance hall", 14.0, rgb(240, 220, 170));

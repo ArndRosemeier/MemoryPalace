@@ -95,8 +95,9 @@ impl Library {
     /// Walk `root`, read the headers of files the index does not know (or
     /// that changed), and bring the index up to date. `progress` counts
     /// files looked at. Files are visited in path order, so the same folder
-    /// gives the same library every time.
-    pub fn scan(root: &Path, index: &Index, progress: &AtomicUsize, found: &std::sync::Mutex<Vec<Media>>) -> Result<Library, String> {
+    /// gives the same library every time. `fresh` (a rescan) reads every
+    /// file again, whatever the index knows.
+    pub fn scan(root: &Path, index: &Index, fresh: bool, progress: &AtomicUsize, found: &std::sync::Mutex<Vec<Media>>) -> Result<Library, String> {
         if !root.is_dir() {
             return Err(format!("media folder {} does not exist or is not a folder", root.display()));
         }
@@ -131,7 +132,7 @@ impl Library {
         // Known rows first (cheap), then read the rest on every core.
         let mut known: Vec<Option<Known>> = Vec::with_capacity(files.len());
         for (p, _, size, mtime, _) in &files {
-            known.push(index.get(&rel(root, p), *size, *mtime)?);
+            known.push(if fresh { None } else { index.get(&rel(root, p), *size, *mtime)? });
         }
         let todo: Vec<usize> = (0..files.len()).filter(|&i| known[i].is_none()).collect();
         progress.fetch_add(files.len() - todo.len(), Ordering::Relaxed);
@@ -338,6 +339,25 @@ pub fn year_month(t: i64) -> (i64, u32) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_rescan_reads_every_file_again() {
+        let dir = std::env::temp_dir().join(format!("palace-rescan-{}", std::process::id()));
+        let media = dir.join("media");
+        std::fs::create_dir_all(&media).unwrap();
+        image::RgbImage::new(4, 4).save(media.join("a.jpg")).unwrap();
+        let index = Index::open(&dir.join("index.db")).unwrap();
+        let read = |fresh: bool| {
+            let found = std::sync::Mutex::new(Vec::new());
+            Library::scan(&media, &index, fresh, &AtomicUsize::new(0), &found).unwrap();
+            found.into_inner().unwrap().len()
+        };
+        assert_eq!(read(false), 1, "a new file is read");
+        assert_eq!(read(false), 0, "a known file comes from the index");
+        assert_eq!(read(true), 1, "a rescan reads it again");
+        drop(index);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn dates_round_trip() {
