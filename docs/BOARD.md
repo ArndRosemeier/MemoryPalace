@@ -5,6 +5,7 @@ One screen, overwritten in place.
 ## Now
 
 - 2026-12-13: rescan from the console (lever on the open folder asks first).
+- 2026-12-13: the Places hall's wall map: click and drag an area, it is laid on the floor (finer 1:10m outlines), doors for the pictures inside it; tiles painted finer up close. The wheel zoom is gone (ledger 47). Waiting for Arnd to try it.
 - 2026-12-13: the Places wing: a round map hall, wheel zoom round the feet, obelisk doors named after towns that open into their galleries. Waiting for Arnd to try it.
 - 2026-12-13: the Months wing is a hall of years, each opening into its months (up to 12 doors, empty months left out). Places wing next (ledger 28).
 - 2026-12-13: second test round: door plates in raised gilt letters, room names always on the

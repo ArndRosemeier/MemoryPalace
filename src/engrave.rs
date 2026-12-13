@@ -12,6 +12,7 @@ use engine::rng::{hash2i, SplitMix64};
 static PLATE_FONT: &[u8] = include_bytes!("../assets/fonts/Cinzel-Medium.ttf");
 
 /// An RGBA picture.
+#[derive(Clone)]
 pub struct Picture {
     pub w: u32,
     pub h: u32,

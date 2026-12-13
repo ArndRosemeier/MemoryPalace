@@ -29,7 +29,8 @@
 | `geo::tests::*` | projection, zoom about the feet, a continent is one door zoomed out and splits zoomed in, same zoom same doors |
 | `worldmap::tests::*` | the packed map loads; a painting has sea and land |
 | `places::tests::pictures_take_the_name_of_the_town_they_were_taken_in` | doors are named after towns, not the open sea |
-| `maproom::tests::the_start_view_holds_every_place` | the map starts over all the pictures |
+| `maproom::tests::the_start_area_holds_every_place_inside_the_doors_circle` | the map starts with an area round all the pictures |
+| `wallmap::tests::a_crop_takes_the_right_pixels` | wall map tiles are cut from the right part of the painted map |
 | `plan::tests::the_round_hall_holds_its_doors_and_is_counter_clockwise` | the map hall's shape |
 
 ## Verify run (slow, by hand)
@@ -176,5 +177,5 @@ See the landing sections below.
 - Months: `layout::tests::a_year_hall_has_a_door_for_each_month_with_pictures`, `many_years_split_into_decades`.
 - Places, own synthetic folder `/tmp/geomedia` (79 JPEGs with EXIF GPS round 12 cities, 3 without): `PALACE_VIEW=map` passed with 4 doors
   (Reykjavík, Porto and 7 more; Cape Town; Tokyo; Sydney); `PALACE_MAP_OPEN=1` shows the Cape Town gallery through the open door;
-  `PALACE_MAP_ZOOM=2` zooms round the feet (one door left in reach). `PALACE_ZFIGHT=1` on `map` and `hall`: 0 fighting pairs.
+  `PALACE_MAP_SELECT=-12,35,25,62` lays Europe on the floor (doors Paris, Berlin and Hamburg, Rome and Munich, ...); `PALACE_MAP_YAW=78.5 PALACE_MAP_BACK=-10.5 PALACE_MAP_PITCH=8` stands 3.5 m from the wall map (tiles repainted finer, rivers show). With and without a selection. `PALACE_ZFIGHT=1` on `map` and `hall`: 0 fighting pairs.
 - Not run: a walk through an obelisk door in a verify run (by hand on Arnd's PC), the 1800-frame demo.

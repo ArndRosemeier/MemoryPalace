@@ -75,20 +75,30 @@ impl WorldMap {
     /// middle for `view`, `px` pixels across. Pixel (0, 0) is the floor's
     /// north-west corner (x east, y south, as `MapView::to_floor`).
     pub fn paint(&self, view: &MapView, half: f32, px: u32) -> Picture {
-        let mut pm = Pixmap::new(px, px).expect("map size");
         let ppm = px as f64 / (2.0 * half as f64); // pixels per floor metre
         let s = view.scale() * ppm; // pixels per map unit
+        let origin = view.centre - DVec2::splat(px as f64 * 0.5 / s);
+        self.paint_area(origin, s, px, px, ppm as f32, (0.0, 0.0))
+    }
+
+    /// Paint the map from `origin` (the top-left corner, map units) at `s`
+    /// pixels per map unit into a `w` x `h` picture. `ppm` (pixels per metre
+    /// of the surface it lies on) and `off` (that corner's place on the
+    /// surface, metres) keep the stone's grain continuous across tiles.
+    pub fn paint_area(&self, origin: DVec2, s: f64, w: u32, h: u32, ppm: f32, off: (f32, f32)) -> Picture {
+        let mut pm = Pixmap::new(w, h).expect("map size");
         let (sea, land_c) = (tiny_skia::Color::from_rgba8(30, 54, 98, 255), tiny_skia::Color::from_rgba8(214, 197, 158, 255));
         pm.fill(sea);
         // Map point to pixel, for the copy of the world `shift` (-1, 0, 1).
         let to_px = |m: DVec2, shift: f64| -> (f32, f32) {
-            let d = m + DVec2::new(shift, 0.0) - view.centre;
-            ((d.x * s + px as f64 * 0.5) as f32, (d.y * s + px as f64 * 0.5) as f32)
+            let d = m + DVec2::new(shift, 0.0) - origin;
+            ((d.x * s) as f32, (d.y * s) as f32)
         };
+        let (wf, hf) = (w as f32, h as f32);
         let visible = |r: &Ring, shift: f64| {
             let (x0, y0) = to_px(r.lo, shift);
             let (x1, y1) = to_px(r.hi, shift);
-            x1 >= -4.0 && y1 >= -4.0 && x0 <= px as f32 + 4.0 && y0 <= px as f32 + 4.0
+            x1 >= -4.0 && y1 >= -4.0 && x0 <= wf + 4.0 && y0 <= hf + 4.0
         };
         let path_of = |rings: &[Ring], close: bool| {
             let mut pb = PathBuilder::new();
@@ -115,12 +125,15 @@ impl WorldMap {
             }
             pb.finish()
         };
+        // Close up, the finer 1:10m outlines.
+        let data = if s > FINE_FROM { fine() } else { self };
         let mut paint = Paint { anti_alias: true, ..Paint::default() };
         let stroke = |w: f32| Stroke { width: w, line_cap: LineCap::Round, line_join: LineJoin::Round, ..Stroke::default() };
-        let line_scale = (px as f32 / 1536.0).max(0.5);
+        // Line widths follow the surface (metres), not the picture size.
+        let line_scale = (ppm / 58.0).clamp(0.5, 6.0);
 
-        let land = path_of(&self.land, true);
-        let lakes = path_of(&self.lakes, true);
+        let land = path_of(&data.land, true);
+        let lakes = path_of(&data.lakes, true);
         // Coast: a dark bed, the land, then a brass line on the edge.
         if let Some(p) = &land {
             paint.set_color_rgba8(52, 36, 20, 255);
@@ -132,8 +145,8 @@ impl WorldMap {
             paint.set_color_rgba8(44, 74, 120, 255);
             pm.fill_path(p, &paint, FillRule::EvenOdd, Transform::identity(), None);
         }
-        // The graticule: fewer lines zoomed out, finer zoomed in.
-        let step = graticule_step(view.zoom);
+        // The graticule: a line about every 150 pixels, at a round step.
+        let step = graticule_step(150.0 * 360.0 / s);
         paint.set_color_rgba8(196, 160, 92, 90);
         let mut pb = PathBuilder::new();
         let lon0 = (-180.0f64 / step).floor() as i64;
@@ -141,18 +154,18 @@ impl WorldMap {
             let x = (k as f64 * step + 180.0) / 360.0;
             for shift in [-1.0, 0.0, 1.0] {
                 let (a, _) = to_px(DVec2::new(x, 0.0), shift);
-                if (-2.0..px as f32 + 2.0).contains(&a) {
+                if (-2.0..wf + 2.0).contains(&a) {
                     pb.move_to(a, 0.0);
-                    pb.line_to(a, px as f32);
+                    pb.line_to(a, hf);
                 }
             }
         }
         let mut lat = -80.0f64 - (-80.0f64).rem_euclid(step);
         while lat <= 80.0 {
             let (_, b) = to_px(project(lat, 0.0), 0.0);
-            if (-2.0..px as f32 + 2.0).contains(&b) {
+            if (-2.0..hf + 2.0).contains(&b) {
                 pb.move_to(0.0, b);
-                pb.line_to(px as f32, b);
+                pb.line_to(wf, b);
             }
             lat += step;
         }
@@ -160,46 +173,51 @@ impl WorldMap {
             pm.stroke_path(&p, &paint, &stroke(1.3 * line_scale), Transform::identity(), None);
         }
         // Rivers once the land is big enough to carry them.
-        if view.zoom >= 1.0 {
-            if let Some(p) = path_of(&self.rivers, false) {
+        if s > RIVERS_FROM {
+            if let Some(p) = path_of(&data.rivers, false) {
                 paint.set_color_rgba8(58, 92, 136, 220);
                 pm.stroke_path(&p, &paint, &stroke(1.4 * line_scale), Transform::identity(), None);
             }
         }
-        for (p, w) in [(&land, 2.0), (&lakes, 1.2)] {
+        for (p, wd) in [(&land, 2.0), (&lakes, 1.2)] {
             if let Some(p) = p {
                 paint.set_color_rgba8(201, 158, 74, 255);
-                pm.stroke_path(p, &paint, &stroke(w * line_scale), Transform::identity(), None);
+                pm.stroke_path(p, &paint, &stroke(wd * line_scale), Transform::identity(), None);
             }
         }
         let mut rgba = pm.take();
-        weather(&mut rgba, px, ppm as f32);
-        Picture { w: px, h: px, rgba }
+        weather(&mut rgba, w, h, ppm, off);
+        Picture { w, h, rgba }
     }
 }
 
-/// Degrees between graticule lines at a zoom.
-fn graticule_step(zoom: f64) -> f64 {
-    match zoom {
-        z if z < 1.5 => 30.0,
-        z if z < 3.0 => 10.0,
-        z if z < 4.5 => 5.0,
-        z if z < 6.5 => 1.0,
-        z if z < 9.0 => 0.25,
-        z if z < 11.5 => 0.05,
-        _ => 0.01,
-    }
+/// Pixels per map unit from which the 1:10m outlines are used (about 10 km
+/// a pixel) and rivers are drawn.
+const FINE_FROM: f64 = 4000.0;
+const RIVERS_FROM: f64 = 2500.0;
+
+static WORLD10_BIN: &[u8] = include_bytes!("../assets/map/world10.bin");
+
+/// The 1:10m map, read the first time a close look needs it.
+fn fine() -> &'static WorldMap {
+    static FINE: std::sync::OnceLock<WorldMap> = std::sync::OnceLock::new();
+    FINE.get_or_init(|| WorldMap::parse(WORLD10_BIN).expect("assets/map/world10.bin is packed by tools/make_map.py"))
+}
+
+/// The round graticule step (degrees) at or above `want` degrees.
+fn graticule_step(want: f64) -> f64 {
+    [0.01, 0.05, 0.25, 1.0, 5.0, 10.0, 30.0].into_iter().find(|&s| s >= want).unwrap_or(30.0)
 }
 
 /// The stone itself, which stays put on the floor while the map moves:
 /// cloudy veins in the cream, gold flecks in the lapis, fine scratches and
 /// worn, darker patches (nothing is smooth, Engine rule 13).
-fn weather(rgba: &mut [u8], px: u32, ppm: f32) {
-    for y in 0..px {
-        for x in 0..px {
-            let i = ((y * px + x) * 4) as usize;
-            // Floor metres.
-            let (fx, fy) = (x as f32 / ppm, y as f32 / ppm);
+fn weather(rgba: &mut [u8], w: u32, h: u32, ppm: f32, off: (f32, f32)) {
+    for y in 0..h {
+        for x in 0..w {
+            let i = ((y * w + x) * 4) as usize;
+            // Metres on the surface.
+            let (fx, fy) = (off.0 + x as f32 / ppm, off.1 + y as f32 / ppm);
             let cloud = fbm(fx * 0.9, fy * 0.9, 71);
             let vein = (1.0 - (fbm(fx * 0.35, fy * 0.35, 72) * 9.0).sin().abs()).powf(6.0);
             let grime = fbm(fx * 0.18, fy * 0.18, 73);
@@ -210,8 +228,8 @@ fn weather(rgba: &mut [u8], px: u32, ppm: f32) {
             let mut add = [0.0f32; 3];
             if lapis {
                 // Pyrite flecks.
-                let h = engine::rng::hash2i(76, x as i32, y as i32) & 0xffff;
-                if h < 90 {
+                let fleck = engine::rng::hash2i(76, (fx * 120.0) as i32, (fy * 120.0) as i32) & 0xffff;
+                if fleck < 90 {
                     add = [120.0, 96.0, 40.0];
                 }
                 k += vein * 0.2;
