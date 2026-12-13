@@ -4,6 +4,9 @@ One screen, overwritten in place.
 
 ## Now
 
+- 2026-12-13: real picture lamps capped at 24 per room, shared by neighbouring pictures on a
+  wall (ledger 62), and Engine 0.323 steadies the bounce light: against the floor/ceiling
+  flicker in big rooms. Next: re-measure flicker and the room-entry stall on Arnd's PC.
 - 2026-12-13: the app remembers where you stood and starts there; a brass medallion (or Home)
   goes straight back to the entrance hall; doors back are green marble with gilt flutes; the
   console no longer stays behind in a room (ledger 54). Next: the short stall entering a room, the

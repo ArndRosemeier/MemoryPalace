@@ -2,6 +2,10 @@
 
 Newest first. Every push to main adds one entry: `python tools/bump_version.py "what it brings"`.
 
+## 0.101 (2026-12-13)
+
+- Big rooms flicker less: only up to 24 real lamps light the pictures (neighbours on a wall share one), and the bounce light holds steady once you stand still
+
 ## 0.100 (2026-12-13)
 
 - Version numbers start here, 0.100, one step up with every update; this list is behind the small button under the home medallion.

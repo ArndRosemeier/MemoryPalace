@@ -32,6 +32,7 @@
 | `maproom::tests::the_start_area_holds_every_place_inside_the_doors_circle` | the map starts with an area round all the pictures |
 | `worldmap::tests::an_outline_far_bigger_than_the_picture_is_cut_to_it` | zoomed far in, the sea is not painted as land |
 | `machine::tests::levers_keep_settings_in_range_and_fractions_span_the_scale` | the settings machine's levers stay in range |
+| `palace::rug_tests::a_big_room_gets_a_capped_number_of_real_lamps` | 160 pictures get at most 24 real lamps; a small room keeps one per picture |
 | `version::tests::the_changelog_starts_with_a_version_and_every_entry_has_notes` | the version under the medallion and What's new read from CHANGELOG.md |
 | `wallmap::tests::a_crop_takes_the_right_pixels` | wall map tiles are cut from the right part of the painted map |
 | `plan::tests::the_round_hall_holds_its_doors_and_is_counter_clockwise` | the map hall's shape |
