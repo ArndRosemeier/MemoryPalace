@@ -61,6 +61,13 @@ jobs:
           cp Engine/target/verify/starter/screenshot.png out/starter.png 2>/dev/null || true
           cp memorypalace/target/verify/memory_palace/report.json out/palace-report.json 2>/dev/null || true
           cat out/*report.json 2>/dev/null | head -150
+      - name: Shots as text (for reading without artifact access)
+        if: always()
+        run: |
+          for f in out/starter.png out/shots/*.png; do
+            sips -s format jpeg -s formatOptions 70 -Z 960 "$f" --out /tmp/s.jpg >/dev/null
+            echo "SHOT $(basename $f) $(base64 -i /tmp/s.jpg | tr -d '\n')"
+          done
       - uses: actions/upload-artifact@v4
         if: always()
         with: { name: macos-shots, path: out }
