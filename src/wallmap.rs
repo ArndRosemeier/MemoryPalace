@@ -4,7 +4,9 @@
 //! stand close (level of detail), from the 1:10m outlines up close.
 //!
 //! Click and drag on it to mark an area: a gilt frame shows it, and on
-//! release `maproom.rs` lays that area on the floor.
+//! release `maproom.rs` lays that area on the floor. The mouse wheel over
+//! it zooms the map round the pointer (Arnd), from the whole world down to
+//! a town.
 
 use std::sync::Arc;
 
@@ -32,6 +34,11 @@ const TILE: f32 = 0.66;
 /// Pixels per metre: the whole map, and tiles close by.
 const BASE_PPM: f32 = 210.0;
 const NEAR_PPM: [(f32, f32); 2] = [(2.4, 1500.0), (5.0, 700.0)];
+/// Zoom per wheel notch, and the deepest zoom (times the whole world).
+pub const ZOOM_STEP: f64 = 1.5;
+const MAX_ZOOM: f64 = 4096.0;
+/// Seconds after the last notch before the map is painted anew.
+const SETTLE: f32 = 0.2;
 
 struct Panel {
     /// Lower left corner of the map on this panel (world), and its axes.
@@ -61,9 +68,16 @@ pub struct WallMap {
     length: f32,
     height: f32,
     tiles: Vec<Tile>,
-    base_job: Option<Job<Picture>>,
-    /// A tile being painted finer: (tile, ppm, job).
-    job: Option<(usize, f32, Job<Picture>)>,
+    /// The map point at the map's top left corner, and map units per metre.
+    corner: DVec2,
+    unit: f64,
+    /// Counts zoom changes: a painting for an older view is thrown away.
+    generation: u32,
+    /// Seconds until a new base painting starts (after zooming).
+    repaint_in: Option<f32>,
+    base_job: Option<(u32, Job<Picture>)>,
+    /// A tile being painted finer: (tile, ppm, generation, job).
+    job: Option<(usize, f32, u32, Job<Picture>)>,
     fixed: Vec<EntityId>,
     lamps: Vec<LampId>,
     marks: Vec<EntityId>,
@@ -73,6 +87,8 @@ pub struct WallMap {
 pub struct Hit {
     pub at: DVec2,
     pub distance: f32,
+    /// Metres along the map and down from its top.
+    pub wall: (f32, f32),
 }
 
 fn y_top() -> f64 {
@@ -128,8 +144,22 @@ impl WallMap {
         }
         let length = t;
         let height = ((y_bottom() - y_top()) * length as f64) as f32;
-        let mut wall =
-            WallMap { map, panels, length, height, tiles: Vec::new(), base_job: None, job: None, fixed: Vec::new(), lamps: Vec::new(), marks: Vec::new() };
+        let mut wall = WallMap {
+            map,
+            panels,
+            length,
+            height,
+            tiles: Vec::new(),
+            corner: DVec2::new(0.0, y_top()),
+            unit: 1.0 / length as f64,
+            generation: 0,
+            repaint_in: None,
+            base_job: None,
+            job: None,
+            fixed: Vec::new(),
+            lamps: Vec::new(),
+            marks: Vec::new(),
+        };
         for p in 0..wall.panels.len() {
             let (t0, len) = (wall.panels[p].t0, wall.panels[p].len);
             let cols = (len / TILE).ceil().max(1.0) as usize;
@@ -145,10 +175,7 @@ impl WallMap {
         wall.raise_frame(world)?;
         let mid = wall.point(length * 0.5, height * 0.5, 0.0) - origin;
         world.report("wall_map_middle", format!("{:.1},{:.1},{:.1}", mid.x, mid.y, mid.z));
-        let m = wall.map.clone();
-        let (w, h) = ((length * BASE_PPM) as u32, (height * BASE_PPM) as u32);
-        let s = (BASE_PPM * length) as f64;
-        wall.base_job = Job::start("wall map", move || m.paint_area(DVec2::new(0.0, y_top()), s, w, h, BASE_PPM, (0.0, 0.0))).ok();
+        wall.start_base();
         Ok(Some(wall))
     }
 
@@ -179,10 +206,55 @@ impl WallMap {
 
     /// Map units (Mercator square) of wall metres, and back.
     fn to_map(&self, t: f32, v: f32) -> DVec2 {
-        DVec2::new((t / self.length) as f64, y_top() + (v / self.length) as f64)
+        self.corner + DVec2::new(t as f64, v as f64) * self.unit
     }
     fn to_wall(&self, m: DVec2) -> (f32, f32) {
-        ((m.x * self.length as f64) as f32, ((m.y - y_top()) * self.length as f64) as f32)
+        let w = (m - self.corner) / self.unit;
+        (w.x as f32, w.y as f32)
+    }
+
+    fn start_base(&mut self) {
+        let m = self.map.clone();
+        let (w, h) = ((self.length * BASE_PPM) as u32, (self.height * BASE_PPM) as u32);
+        let (origin, s) = (self.corner, BASE_PPM as f64 / self.unit);
+        if let Ok(job) = Job::start("wall map", move || m.paint_area(origin, s, w, h, BASE_PPM, (0.0, 0.0))) {
+            self.base_job = Some((self.generation, job));
+        }
+    }
+
+    /// Zoom by `factor` (over 1: closer) keeping the map point under
+    /// `wall` (metres along, down) where it is. The tiles keep their old
+    /// pictures until the new ones are painted; the caller redraws the mark.
+    pub fn zoom_at(&mut self, wall: (f32, f32), factor: f64) {
+        let whole = 1.0 / self.length as f64;
+        let unit = (self.unit / factor).clamp(whole / MAX_ZOOM, whole);
+        if (unit - self.unit).abs() <= self.unit * 1e-9 {
+            return;
+        }
+        let at = DVec2::new(wall.0 as f64, wall.1 as f64);
+        let under = self.corner + at * self.unit;
+        let mut corner = under - at * unit;
+        // Keep the window on the world (80° N .. 60° S when zoomed out).
+        let span = DVec2::new(self.length as f64, self.height as f64) * unit;
+        corner.x = corner.x.clamp(0.0, (1.0 - span.x).max(0.0));
+        let (lo, hi) = (y_top().min(1.0 - span.y), (y_bottom() - span.y).max(y_top()));
+        corner.y = corner.y.clamp(lo.min(hi), hi);
+        self.corner = corner;
+        self.unit = unit;
+        self.generation += 1;
+        self.repaint_in = Some(SETTLE);
+        self.job = None;
+    }
+
+    /// Zoom by `factor` round a map point that is on the wall now.
+    pub fn zoom_on(&mut self, at: DVec2, factor: f64) {
+        let wall = self.to_wall(at);
+        self.zoom_at(wall, factor);
+    }
+
+    /// How far in the map is zoomed (1: the whole world).
+    pub fn zoom(&self) -> f64 {
+        1.0 / (self.unit * self.length as f64)
     }
 
     /// The brass frame round both panels, and two lamps on the map.
@@ -224,11 +296,22 @@ impl WallMap {
 
     /// One frame: take finished paintings, and paint the tiles near `eye`
     /// finer (one at a time, nearest first); far tiles go back to the base.
-    pub fn frame(&mut self, world: &mut World, eye: Vec3) -> EngineResult<()> {
-        if let Some(job) = &self.base_job {
+    pub fn frame(&mut self, world: &mut World, eye: Vec3, dt: f32) -> EngineResult<()> {
+        if let Some(left) = &mut self.repaint_in {
+            *left -= dt;
+            if *left <= 0.0 {
+                self.repaint_in = None;
+                self.start_base();
+            }
+        }
+        if let Some((generation, job)) = &self.base_job {
             if let Some(result) = job.poll() {
+                let fresh = *generation == self.generation;
                 self.base_job = None;
                 let full = result.map_err(EngineError::InvalidValue)?;
+                if !fresh {
+                    return Ok(());
+                }
                 for k in 0..self.tiles.len() {
                     let (t, v) = (self.tiles[k].t, self.tiles[k].v);
                     let pic = crop(
@@ -243,15 +326,15 @@ impl WallMap {
                 }
             }
         }
-        if self.base_job.is_some() {
+        if self.base_job.is_some() || self.repaint_in.is_some() {
             return Ok(());
         }
-        if let Some((k, ppm, job)) = &self.job {
+        if let Some((k, ppm, generation, job)) = &self.job {
             if let Some(result) = job.poll() {
-                let (k, ppm) = (*k, *ppm);
+                let (k, ppm, fresh) = (*k, *ppm, *generation == self.generation);
                 self.job = None;
                 let pic = result.map_err(EngineError::InvalidValue)?;
-                if self.want(k, eye) == ppm {
+                if fresh && self.want(k, eye) == ppm {
                     self.show(world, k, pic, ppm)?;
                 }
             }
@@ -273,10 +356,10 @@ impl WallMap {
                 let (t, v) = (self.tiles[k].t, self.tiles[k].v);
                 let (w, h) = (((t.1 - t.0) * ppm).ceil() as u32, ((v.1 - v.0) * ppm).ceil() as u32);
                 let origin = self.to_map(t.0, v.0);
-                let s = (ppm * self.length) as f64;
+                let s = ppm as f64 / self.unit;
                 let m = self.map.clone();
                 if let Ok(job) = Job::start("wall map tile", move || m.paint_area(origin, s, w, h, ppm, (t.0, v.0))) {
-                    self.job = Some((k, ppm, job));
+                    self.job = Some((k, ppm, self.generation, job));
                 }
             }
         }
@@ -340,7 +423,7 @@ impl WallMap {
             let along = (q - p.start).dot(p.dir);
             let up = q.y - p.start.y;
             if (0.0..=p.len).contains(&along) && (0.0..=self.height).contains(&up) && best.as_ref().is_none_or(|b| dist < b.distance) {
-                best = Some(Hit { at: self.to_map(p.t0 + along, self.height - up), distance: dist });
+                best = Some(Hit { at: self.to_map(p.t0 + along, self.height - up), distance: dist, wall: (p.t0 + along, self.height - up) });
             }
         }
         best
@@ -358,7 +441,7 @@ impl WallMap {
         let (ta, tb) = (ta.clamp(0.0, self.length), tb.clamp(0.0, self.length));
         let (va, vb) = (va.clamp(0.0, self.height), vb.clamp(0.0, self.height));
         let gold = rgb(255, 206, 96);
-        let wash = rgba(255, 214, 120, 70);
+        let wash = rgba(255, 214, 120, 24);
         let line = 0.04;
         for p in 0..self.panels.len() {
             let pn = &self.panels[p];

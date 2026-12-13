@@ -88,6 +88,8 @@ pub struct MapRoom {
     doors_for: Option<(u32, DVec2)>,
     /// Index of the obelisk whose door is open.
     opened: Option<usize>,
+    /// Wheel movement not yet turned into zoom notches.
+    wheel: f32,
     /// Where the hall stood when `PALACE_MAP_TRIP` set out.
     trip: Option<Vec3>,
 }
@@ -113,6 +115,7 @@ impl MapRoom {
             doors_for: None,
             opened: None,
             trip: None,
+            wheel: 0.0,
             lamps: Vec::new(),
             ghost: None,
         })
@@ -235,6 +238,11 @@ impl MapRoom {
                 let room = &palace.rooms[&n];
                 self.wall = WallMap::raise(world, self.map.clone(), &room.plan, room.origin)?;
                 if let Some(w) = &mut self.wall {
+                    // PALACE_WALL_ZOOM=lon,lat,times (verify runs): the wall map zoomed there.
+                    let z: Vec<f64> = std::env::var("PALACE_WALL_ZOOM").unwrap_or_default().split(',').filter_map(|x| x.trim().parse().ok()).collect();
+                    if let [lon, lat, times] = z[..] {
+                        w.zoom_on(geo::project(lat, lon), times);
+                    }
                     w.mark(world, self.area)?;
                 }
             }
@@ -244,7 +252,8 @@ impl MapRoom {
         let feet_f = self.floor_of(feet);
 
         if let Some(w) = &mut self.wall {
-            w.frame(world, feet + Vec3::Y * 1.6)?;
+            w.frame(world, feet + Vec3::Y * 1.6, frame.dt)?;
+            world.report("wall_map_zoom", format!("{:.1}", w.zoom()));
         }
         // Click and drag on the wall map marks an area; on release it is
         // laid on the floor (closing an open door first).
@@ -252,6 +261,23 @@ impl MapRoom {
         if in_hall && free {
             let (o, d) = world.cursor_ray(frame);
             let hit = self.wall.as_ref().and_then(|w| w.hit(o, d)).filter(|h| h.distance < 30.0);
+            // The wheel over the wall map zooms it round the pointer.
+            self.wheel += frame.ui.ctx().input(|i| i.raw_scroll_delta.y);
+            if let (Some(h), Some(w)) = (&hit, &mut self.wall) {
+                let mut zoomed = false;
+                while self.wheel.abs() >= crate::editor::NOTCH {
+                    let up = self.wheel > 0.0;
+                    self.wheel -= crate::editor::NOTCH * self.wheel.signum();
+                    w.zoom_at(h.wall, if up { crate::wallmap::ZOOM_STEP } else { 1.0 / crate::wallmap::ZOOM_STEP });
+                    zoomed = true;
+                }
+                if zoomed {
+                    let shown = self.drag.or(self.area);
+                    w.mark(world, shown)?;
+                }
+            } else {
+                self.wheel = 0.0;
+            }
             if frame.input.mouse_clicked(MouseButton::Left) {
                 if let Some(h) = &hit {
                     self.drag = Some((h.at, h.at));

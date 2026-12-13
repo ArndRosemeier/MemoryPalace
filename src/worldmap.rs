@@ -100,26 +100,33 @@ impl WorldMap {
             let (x1, y1) = to_px(r.hi, shift);
             x1 >= -4.0 && y1 >= -4.0 && x0 <= wf + 4.0 && y0 <= hf + 4.0
         };
+        // Outlines are cut to the picture (with a margin) before drawing:
+        // zoomed in, a continent's outline runs millions of pixels out,
+        // and the rasteriser then filled the whole sea as land.
+        let (cx0, cy0, cx1, cy1) = (-64.0f32, -64.0f32, wf + 64.0, hf + 64.0);
         let path_of = |rings: &[Ring], close: bool| {
             let mut pb = PathBuilder::new();
             for shift in [-1.0, 0.0, 1.0] {
                 for r in rings.iter().filter(|r| visible(r, shift)) {
-                    // Skip points closer than a third of a pixel: zoomed out,
-                    // most of the outline collapses.
-                    let mut last = (f32::MAX, f32::MAX);
-                    for (k, p) in r.pts.iter().enumerate() {
-                        let q = to_px(*p, shift);
-                        if k == 0 {
-                            pb.move_to(q.0, q.1);
-                        } else if (q.0 - last.0).abs() + (q.1 - last.1).abs() > 0.33 {
-                            pb.line_to(q.0, q.1);
-                        } else {
+                    let pts: Vec<(f32, f32)> = r.pts.iter().map(|p| to_px(*p, shift)).collect();
+                    let pieces = if close { vec![clip_polygon(pts, (cx0, cy0, cx1, cy1))] } else { clip_line(&pts, (cx0, cy0, cx1, cy1)) };
+                    for piece in pieces {
+                        if piece.len() < 2 {
                             continue;
                         }
-                        last = q;
-                    }
-                    if close {
-                        pb.close();
+                        // Skip points closer than a third of a pixel: zoomed out,
+                        // most of the outline collapses.
+                        let mut last = piece[0];
+                        pb.move_to(last.0, last.1);
+                        for &q in &piece[1..] {
+                            if (q.0 - last.0).abs() + (q.1 - last.1).abs() > 0.33 {
+                                pb.line_to(q.0, q.1);
+                                last = q;
+                            }
+                        }
+                        if close {
+                            pb.close();
+                        }
                     }
                 }
             }
@@ -189,6 +196,58 @@ impl WorldMap {
         weather(&mut rgba, w, h, ppm, off);
         Picture { w, h, rgba }
     }
+}
+
+/// A closed outline cut to a rectangle (Sutherland and Hodgman): the
+/// parts outside run along the rectangle's edge instead.
+fn clip_polygon(mut pts: Vec<(f32, f32)>, (x0, y0, x1, y1): (f32, f32, f32, f32)) -> Vec<(f32, f32)> {
+    type Side = fn((f32, f32), f32) -> f32;
+    let sides: [(Side, f32); 4] = [(|p, e| p.0 - e, x0), (|p, e| e - p.0, x1), (|p, e| p.1 - e, y0), (|p, e| e - p.1, y1)];
+    for (inside, edge) in sides {
+        if pts.is_empty() {
+            break;
+        }
+        let mut out = Vec::with_capacity(pts.len());
+        for i in 0..pts.len() {
+            let (a, b) = (pts[(i + pts.len() - 1) % pts.len()], pts[i]);
+            let (da, db) = (inside(a, edge), inside(b, edge));
+            if (da >= 0.0) != (db >= 0.0) {
+                let t = da / (da - db);
+                out.push((a.0 + (b.0 - a.0) * t, a.1 + (b.1 - a.1) * t));
+            }
+            if db >= 0.0 {
+                out.push(b);
+            }
+        }
+        pts = out;
+    }
+    pts
+}
+
+/// An open line cut to a rectangle: the runs of it that pass inside.
+fn clip_line(pts: &[(f32, f32)], (x0, y0, x1, y1): (f32, f32, f32, f32)) -> Vec<Vec<(f32, f32)>> {
+    let out_code = |p: (f32, f32)| (p.0 < x0) as u8 | ((p.0 > x1) as u8) << 1 | ((p.1 < y0) as u8) << 2 | ((p.1 > y1) as u8) << 3;
+    let mut runs = Vec::new();
+    let mut run: Vec<(f32, f32)> = Vec::new();
+    for w in pts.windows(2) {
+        // A segment wholly off one side is left out; the rest is drawn
+        // (its ends may lie a little outside, which the picture cuts).
+        if out_code(w[0]) & out_code(w[1]) != 0 {
+            if run.len() > 1 {
+                runs.push(std::mem::take(&mut run));
+            }
+            run.clear();
+            continue;
+        }
+        if run.is_empty() {
+            run.push(w[0]);
+        }
+        run.push(w[1]);
+    }
+    if run.len() > 1 {
+        runs.push(run);
+    }
+    runs
 }
 
 /// Pixels per map unit from which the 1:10m outlines are used (about 10 km
@@ -285,6 +344,15 @@ pub fn rim_picture(px: u32) -> Picture {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_outline_far_bigger_than_the_picture_is_cut_to_it() {
+        let big = vec![(-1e6, -1e6), (1e6, -1e6), (1e6, 1e6), (-1e6, 1e6)];
+        let c = clip_polygon(big, (0.0, 0.0, 10.0, 10.0));
+        assert!(c.iter().all(|p| (0.0..=10.0).contains(&p.0) && (0.0..=10.0).contains(&p.1)), "{c:?}");
+        let runs = clip_line(&[(-50.0, 5.0), (-40.0, 5.0), (5.0, 5.0), (50.0, 5.0)], (0.0, 0.0, 10.0, 10.0));
+        assert_eq!(runs, vec![vec![(-40.0, 5.0), (5.0, 5.0), (50.0, 5.0)]]);
+    }
 
     #[test]
     fn the_packed_map_loads() {
