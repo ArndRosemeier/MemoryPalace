@@ -6,12 +6,13 @@ One screen, overwritten in place.
 
 - 2026-12-13: the app remembers where you stood and starts there; a brass medallion (or Home)
   goes straight back to the entrance hall; doors back are green marble with gilt flutes; the
-  console no longer stays behind in a room. Next: the short stall entering a room, the
+  console no longer stays behind in a room (ledger 54). Next: the short stall entering a room, the
   floor/ceiling flicker in big rooms, sideways photos in one December room (asked Arnd).
 - 2026-12-13: videos play on their wall with sound (click one; click again to pause), as
   their poster with a gilt play button until then. Windows only (Media Foundation). Waiting
   for Arnd to try it on his PC.
 - 2026-12-13: rescan from the console (lever on the open folder asks first).
+- 2026-12-13: a settings machine in the entrance hall (picture and room lights, walk and turn speed, vsync, quality, frames gauge); wall map wheel zoom; Places hall no longer dark after a trip behind an obelisk door. Waiting for Arnd to try it.
 - 2026-12-13: the Places hall's wall map: click and drag an area, it is laid on the floor (finer 1:10m outlines), doors for the pictures inside it; tiles painted finer up close. The wheel zoom is gone (ledger 47). Waiting for Arnd to try it.
 - 2026-12-13: the Places wing: a round map hall, wheel zoom round the feet, obelisk doors named after towns that open into their galleries. Waiting for Arnd to try it.
 - 2026-12-13: the Months wing is a hall of years, each opening into its months (up to 12 doors, empty months left out). Places wing next (ledger 28).

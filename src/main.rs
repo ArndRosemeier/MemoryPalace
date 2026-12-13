@@ -24,6 +24,7 @@ mod layout;
 mod lettering;
 mod library;
 mod loader;
+mod machine;
 mod maproom;
 mod mov;
 mod palace;
@@ -107,6 +108,8 @@ struct App {
     cache: PathBuf,
     /// The console in the entrance hall, and its meshes.
     console: Option<console::Console>,
+    /// The settings machine beside it.
+    machine: Option<machine::Machine>,
     kit: console::Kit,
     /// Where the entrance hall stood when the console was raised: the hall
     /// is taken down when the visitor walks far off and built again,
@@ -154,6 +157,8 @@ struct App {
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum View {
     Hall,
+    /// In front of the settings machine (PALACE_MACHINE_BACK metres, default 3.4).
+    Machine,
     /// The entrance hall from one corner across to the other, the ceiling in view.
     HallWide,
     Gallery,
@@ -187,9 +192,10 @@ fn view_from_env() -> EngineResult<Option<View>> {
         Some("door") => Ok(Some(View::Door)),
         Some("map") => Ok(Some(View::Map)),
         Some("back") => Ok(Some(View::Back)),
-        Some(other) => {
-            Err(EngineError::InvalidValue(format!("PALACE_VIEW={other:?}: use hall, hallwide, gallery, video, back, closeup, edit, title, door or map")))
-        }
+        Some("machine") => Ok(Some(View::Machine)),
+        Some(other) => Err(EngineError::InvalidValue(format!(
+            "PALACE_VIEW={other:?}: use hall, machine, hallwide, gallery, video, back, closeup, edit, title, door or map"
+        ))),
     }
 }
 
@@ -206,6 +212,7 @@ fn main() -> EngineResult<()> {
         root,
         cache,
         console: None,
+        machine: None,
         kit: console::Kit::load()?,
         map: maproom::MapRoom::new()?,
         console_hall: None,
@@ -229,7 +236,7 @@ fn main() -> EngineResult<()> {
         going_home: false,
         spot_clock: 0.0,
     };
-    let settings = Settings::default().window(1600, 900).vsync(false);
+    let settings = Settings::default().window(1600, 900).vsync(app.settings.vsync).quality(quality_of(app.settings.quality));
     Engine::run_with_settings("Memory palace", settings, move |world, frame| app.frame(world, frame))
 }
 
@@ -273,6 +280,8 @@ impl App {
             setup_scene(world);
             // The close button saves where the visitor stands first.
             world.set_handle_close(true);
+            world.set_vsync(self.settings.vsync);
+            world.set_quality(quality_of(self.settings.quality));
             self.stage = Some(self.open(world)?);
         }
         let mut stage = self.stage.take().expect("stage");
@@ -334,6 +343,9 @@ impl App {
         if let Some(mut c) = self.console.take() {
             c.clear(world);
         }
+        if let Some(mut m) = self.machine.take() {
+            m.clear(world);
+        }
         self.cache = cache_for(Some(&folder))?;
         self.root = Some(folder.clone());
         self.notice = None;
@@ -351,6 +363,12 @@ impl App {
         }
         self.console_hall = palace.rooms.get(&Tree::ROOT).map(|r| r.origin);
         self.console = Some(console::Console::raise(world, &self.kit, palace, self.root.as_deref())?);
+        if let Some(mut m) = self.machine.take() {
+            m.clear(world);
+        }
+        if let Some((at, normal)) = palace.rooms.get(&Tree::ROOT).and_then(|r| r.machine) {
+            self.machine = Some(machine::Machine::raise(world, at, normal, &self.settings)?);
+        }
         Ok(())
     }
 
@@ -573,7 +591,9 @@ impl App {
             }
         } else {
             let desk = if palace.current == Tree::ROOT {
-                self.console.as_ref().map(|c| c.walls()).unwrap_or_default()
+                let mut d = self.console.as_ref().map(|c| c.walls()).unwrap_or_default();
+                d.extend(self.machine.as_ref().map(|m| m.walls()).unwrap_or_default());
+                d
             } else if palace.is_map_hall(palace.current) {
                 self.map.solids()
             } else {
@@ -582,7 +602,8 @@ impl App {
             match demo {
                 Some(d) => d.drive(world, frame, palace, walker, &mut self.editor, self.console.as_mut())?,
                 None => {
-                    if let Some(i) = drive(world, frame, palace, walker, self.editor.on, &desk) {
+                    let pace = (self.settings.walk_speed, self.settings.look_speed);
+                    if let Some(i) = drive(world, frame, palace, walker, self.editor.on, &desk, pace) {
                         palace.toggle_video(world, i)?;
                     }
                 }
@@ -600,18 +621,22 @@ impl App {
             }
         }
         // The entrance hall built again (after a walk far off): the console follows.
+        // Taken down with it (else the console, its door emblems and the
+        // settings machine stood on in whatever room was built in the hall's
+        // place: Arnd found the console in a December gallery).
         let hall_at = palace.rooms.get(&Tree::ROOT).map(|r| r.origin);
-        if hall_at.is_some() && hall_at != self.console_hall {
-            self.raise_console(world, palace)?;
-        }
-        // The hall taken down: so is its console, or it would stand in
-        // whatever room is built on that ground next (Arnd found it in a
-        // photo room).
-        if hall_at.is_none() && self.console.is_some() {
-            if let Some(mut c) = self.console.take() {
-                c.clear(world);
+        if hall_at != self.console_hall {
+            if hall_at.is_some() {
+                self.raise_console(world, palace)?;
+            } else {
+                if let Some(mut c) = self.console.take() {
+                    c.clear(world);
+                }
+                if let Some(mut m) = self.machine.take() {
+                    m.clear(world);
+                }
+                self.console_hall = None;
             }
-            self.console_hall = None;
         }
         // Home: the brass medallion (or the Home key) away from the hall.
         // (Shown in the Back view too, for its screenshot.)
@@ -656,6 +681,24 @@ impl App {
                 }
                 _ => {}
             }
+        }
+        // The settings machine, beside the console.
+        if let Some(m) = self.machine.as_mut() {
+            let free = palace.current == Tree::ROOT && !self.editor.on && !walker.focused() && self.fade.is_none();
+            let changed = m.frame(world, frame, &self.kit, &mut self.settings, free)?;
+            if changed.any {
+                world.set_vsync(self.settings.vsync);
+                world.set_quality(quality_of(self.settings.quality));
+            }
+            if changed.save {
+                if let Err(e) = self.settings.save_to(&settings::Settings::path()) {
+                    self.notice = Some(format!("The settings could not be saved: {e}"));
+                }
+            }
+        }
+        let levels = (self.settings.picture_lights, self.settings.room_lights);
+        if palace.light_levels != levels {
+            palace.set_light_levels(world, levels.0, levels.1)?;
         }
         if let Some(n) = &palace.notice {
             frame.ui.text_styled(Anchor::Top, n, 15.0, rgb(255, 190, 170));
@@ -760,13 +803,21 @@ fn zfight_scan(world: &mut World, cache: &std::path::Path) {
     world.check("no z-fighting in the rooms", report.is_clean());
 }
 
+/// The engine's quality for the settings machine's dial (0 low .. 2 high).
+fn quality_of(stop: u8) -> Quality {
+    match stop {
+        0 => Quality::Low,
+        1 => Quality::Medium,
+        _ => Quality::High,
+    }
+}
+
 fn setup_scene(world: &mut World) {
     world.set_physical_sky(None);
     world.set_clear_color(rgb(0, 0, 0));
     world.set_sun(Vec3::new(0.2, -1.0, 0.1), 0.04);
     world.set_sun_color(Vec3::ZERO);
     world.set_camera_lens(FOV, 0.05);
-    world.set_vsync(false);
     // One room deep through a doorway: the rooms beyond it are not built,
     // and deeper views only see this room again through the door back,
     // which costs the engine three views per doorway per level.
@@ -817,6 +868,15 @@ fn stage_view(world: &mut World, frame: &Frame, palace: &mut Palace, walker: &mu
             let back = if std::env::var("PALACE_SWEEP").as_deref() == Ok("turn") { 0.03 } else { 0.5 };
             *walker = Walker::new(d.at + d.normal * back, palace::yaw_of(-d.normal));
         }
+        return Ok(());
+    }
+    if view == View::Machine {
+        let Some((at, normal)) = palace.rooms.get(&Tree::ROOT).and_then(|r| r.machine) else {
+            return Err(EngineError::InvalidValue("PALACE_VIEW=machine: the entrance hall has no settings machine".into()));
+        };
+        let back: f32 = std::env::var("PALACE_MACHINE_BACK").ok().and_then(|v| v.parse().ok()).unwrap_or(4.4);
+        *walker = Walker::new(at + normal * back, palace::yaw_of(-normal));
+        walker.turn(0.0, 2.0);
         return Ok(());
     }
     if view == View::Map {
@@ -922,7 +982,8 @@ fn stage_view(world: &mut World, frame: &Frame, palace: &mut Palace, walker: &mu
 
 /// The visitor's own input. Returns a video in the current room to play,
 /// pause or go on with (`Palace::toggle_video`).
-fn drive(world: &World, frame: &Frame, palace: &Palace, walker: &mut Walker, editing: bool, desk: &[(Vec2, Vec2)]) -> Option<usize> {
+/// `pace`: walk and turn speed from the settings machine (times the usual).
+fn drive(world: &World, frame: &Frame, palace: &Palace, walker: &mut Walker, editing: bool, desk: &[(Vec2, Vec2)], pace: (f32, f32)) -> Option<usize> {
     let input = &frame.input;
     let wish = input.move_dir_xz(walker.yaw);
     let video = |i: usize| palace.current_picture(Some(i)).is_some_and(|p| palace.lib.media[p.media].kind == Kind::Video);
@@ -943,10 +1004,10 @@ fn drive(world: &World, frame: &Frame, palace: &Palace, walker: &mut Walker, edi
     }
     if input.mouse_down(MouseButton::Right) {
         let d = input.mouse_delta();
-        walker.turn(-d.x * 0.15, -d.y * 0.15);
+        walker.turn(-d.x * 0.15 * pace.1, -d.y * 0.15 * pace.1);
     }
-    walker.turn(-input.yaw_sign() * 70.0 * frame.dt, 0.0);
-    let speed = if input.down(Key::Shift) { BRISK } else { WALK };
+    walker.turn(-input.yaw_sign() * 70.0 * pace.1 * frame.dt, 0.0);
+    let speed = if input.down(Key::Shift) { BRISK } else { WALK } * pace.0;
     let mut walls = palace.walls();
     walls.extend_from_slice(desk);
     walker.walk(wish, speed, frame.dt, &walls);

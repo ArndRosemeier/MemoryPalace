@@ -91,6 +91,8 @@ pub struct Room {
     /// Things standing in the room the visitor walks round (benches), as
     /// world (x, z) segments.
     obstacles: Vec<(Vec2, Vec2)>,
+    /// The entrance hall: where the settings machine stands (wall foot, normal).
+    pub machine: Option<(Vec3, Vec3)>,
 }
 
 /// Furnishings made in AssetGenerator (specs `prop_gallery_*`), loaded once.
@@ -380,7 +382,6 @@ impl Palace {
     }
 
     /// New brightness from the settings machine, shown at once on every lamp that is on.
-    #[allow(dead_code)] // the settings machine (next commit) turns these
     pub fn set_light_levels(&mut self, world: &mut World, pictures: f32, rooms: f32) -> EngineResult<()> {
         self.light_levels = (pictures, rooms);
         for r in self.rooms.values() {
@@ -658,11 +659,13 @@ impl Palace {
         }
         // The entrance hall is furnished as a scientist's hall (furnish.rs).
         let mut solids = Vec::new();
+        let mut machine = None;
         if node == Tree::ROOT {
             let f = crate::furnish::furnish(world, &self.props.hall, &plan, origin)?;
             entities.extend(f.entities);
             lamp_specs.extend(f.lamps);
             solids = f.solids;
+            machine = f.machine;
         }
         let sconce_count = lamp_specs.len();
         // A brass picture light over every picture, each with its own warm cone.
@@ -705,6 +708,7 @@ impl Palace {
             lit_age: 0.0,
             title: title_at,
             obstacles,
+            machine,
         };
         for d in &mut room.doors {
             d.veil = Some(veil(world, d)?);
