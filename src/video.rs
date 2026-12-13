@@ -169,6 +169,11 @@ impl Drop for Player {
 }
 
 /// The video's first frame, upright: its poster when the system has none.
+/// The decoder's own report on `path` (`--video-test`).
+pub fn probe(path: &Path, out: &Path, stem: &str) -> String {
+    imp::probe(path, out, stem)
+}
+
 pub fn first_frame(path: &Path, turn: u8) -> Result<image::RgbaImage, String> {
     let shared = Arc::new(Shared::default());
     let (tx, rx) = mpsc::sync_channel(1);
@@ -309,6 +314,10 @@ mod imp {
 
     pub fn start_sound(_path: &Path, _shared: Arc<Shared>) -> Option<u32> {
         None
+    }
+
+    pub fn probe(_path: &Path, _out: &Path, _stem: &str) -> String {
+        "the decoder probe needs Windows\n".into()
     }
 }
 
@@ -510,6 +519,151 @@ mod imp {
             })
             .map_err(|e| format!("cannot start the video thread: {e}"))?;
         ready_rx.recv_timeout(std::time::Duration::from_secs(10)).map_err(|_| "the video did not open in time".to_string())?
+    }
+
+    /// What the decoder offers and hands over for `path`, for the video
+    /// test (`--video-test`): native types, the negotiated type, the first
+    /// samples' buffers (raw dumps `<stem>_<n>.yuv` in `out`).
+    pub fn probe(path: &Path, out: &Path, stem: &str) -> String {
+        use std::fmt::Write;
+        let mut rep = String::new();
+        let _mf = match Mf::start() {
+            Ok(m) => m,
+            Err(e) => return format!("  {e}\n"),
+        };
+        let sub = |t: &IMFMediaType| -> String {
+            // SAFETY: reading attributes of a live media type.
+            unsafe {
+                match t.GetGUID(&MF_MT_SUBTYPE) {
+                    Ok(g) => {
+                        let fourcc = g.data1.to_le_bytes();
+                        if fourcc.iter().all(|c| c.is_ascii_graphic()) {
+                            format!("{} ({g:?})", String::from_utf8_lossy(&fourcc))
+                        } else {
+                            format!("{g:?}")
+                        }
+                    }
+                    Err(e) => format!("no subtype: {e}"),
+                }
+            }
+        };
+        // SAFETY: COM calls on this thread's own objects; buffers are read
+        // only while locked and only within their length.
+        unsafe {
+            let attrs = {
+                let mut a: Option<IMFAttributes> = None;
+                if let Err(e) = MFCreateAttributes(&mut a, 1) {
+                    return format!("  MFCreateAttributes: {e}\n");
+                }
+                a.expect("attributes")
+            };
+            match MFCreateSourceReaderFromURL(&HSTRING::from(path.as_os_str()), &attrs) {
+                Ok(r) => {
+                    for k in 0..8 {
+                        match r.GetNativeMediaType(VIDEO, k) {
+                            Ok(t) => {
+                                let size = t.GetUINT64(&MF_MT_FRAME_SIZE).unwrap_or(0);
+                                let _ = writeln!(rep, "  native type {k}: {} {}x{}", sub(&t), size >> 32, size as u32);
+                            }
+                            Err(_) => break,
+                        }
+                    }
+                }
+                Err(e) => {
+                    let _ = writeln!(rep, "  cannot open: {e}");
+                    return rep;
+                }
+            }
+            for (name, fmt, ten) in [("NV12", &MFVideoFormat_NV12, false), ("P010", &MFVideoFormat_P010, true)] {
+                let r = match reader(path, VIDEO, &MFMediaType_Video, fmt, false) {
+                    Ok(r) => r,
+                    Err(e) => {
+                        let _ = writeln!(rep, "  {name}: refused: {e}");
+                        continue;
+                    }
+                };
+                let t = match r.GetCurrentMediaType(VIDEO) {
+                    Ok(t) => t,
+                    Err(e) => {
+                        let _ = writeln!(rep, "  {name}: no current type: {e}");
+                        continue;
+                    }
+                };
+                let stride = t.GetUINT32(&MF_MT_DEFAULT_STRIDE).map(|v| v as i32);
+                match layout(&t, ten) {
+                    Ok(l) => {
+                        let _ = writeln!(
+                            rep,
+                            "  {name}: current {} coded {}x{} shown {}x{} yuv {:?} matrix {:?} range {:?} default stride {stride:?}",
+                            sub(&t),
+                            l.coded.0,
+                            l.coded.1,
+                            l.shown.0,
+                            l.shown.1,
+                            l.yuv,
+                            t.GetUINT32(&MF_MT_YUV_MATRIX).ok(),
+                            t.GetUINT32(&MF_MT_VIDEO_NOMINAL_RANGE).ok()
+                        );
+                    }
+                    Err(e) => {
+                        let _ = writeln!(rep, "  {name}: layout: {e}");
+                        continue;
+                    }
+                }
+                for n in 0..3 {
+                    let (mut flags, mut ts) = (0u32, 0i64);
+                    let mut sample: Option<IMFSample> = None;
+                    if let Err(e) = r.ReadSample(VIDEO, 0, None, Some(&mut flags), Some(&mut ts), Some(&mut sample)) {
+                        let _ = writeln!(rep, "    sample {n}: ReadSample failed: {e}");
+                        break;
+                    }
+                    let Some(sample) = sample else {
+                        let _ = writeln!(rep, "    sample {n}: none (flags {flags:#x})");
+                        continue;
+                    };
+                    let count = sample.GetBufferCount().unwrap_or(0);
+                    let Ok(buf) = sample.ConvertToContiguousBuffer() else {
+                        let _ = writeln!(rep, "    sample {n}: no contiguous buffer");
+                        continue;
+                    };
+                    let len = buf.GetCurrentLength().unwrap_or(0);
+                    let mut line = format!("    sample {n}: t {:.3}s flags {flags:#x} buffers {count} length {len}", ts as f64 * 1e-7);
+                    match buf.cast::<IMF2DBuffer>() {
+                        Ok(b2) => {
+                            let (mut p, mut pitch) = (std::ptr::null_mut(), 0i32);
+                            match b2.Lock2D(&mut p, &mut pitch) {
+                                Ok(()) => {
+                                    let contiguous = b2.IsContiguousFormat().unwrap_or(BOOL(0));
+                                    let clen = b2.GetContiguousLength().unwrap_or(0);
+                                    let _ = write!(line, " | 2D pitch {pitch} contiguous {} contiguous length {clen}", contiguous.as_bool());
+                                    let _ = b2.Unlock2D();
+                                }
+                                Err(e) => {
+                                    let _ = write!(line, " | Lock2D failed: {e}");
+                                }
+                            }
+                        }
+                        Err(_) => line.push_str(" | not a 2D buffer"),
+                    }
+                    let (mut p, mut l) = (std::ptr::null_mut(), 0u32);
+                    if buf.Lock(&mut p, None, Some(&mut l)).is_ok() {
+                        let data = std::slice::from_raw_parts(p as *const u8, l as usize);
+                        let file = out.join(format!("{stem}_{name}_{n}.yuv"));
+                        match std::fs::write(&file, data) {
+                            Ok(()) => {
+                                let _ = write!(line, " | dumped {}", file.display());
+                            }
+                            Err(e) => {
+                                let _ = write!(line, " | dump failed: {e}");
+                            }
+                        }
+                        let _ = buf.Unlock();
+                    }
+                    let _ = writeln!(rep, "{line}");
+                }
+            }
+        }
+        rep
     }
 
     pub fn start_sound(path: &Path, shared: Arc<Shared>) -> Option<u32> {

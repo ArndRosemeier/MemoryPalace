@@ -33,6 +33,7 @@ mod plan;
 mod poster;
 mod settings;
 mod video;
+mod videotest;
 mod walker;
 mod wallmap;
 mod worldmap;
@@ -200,6 +201,10 @@ fn view_from_env() -> EngineResult<Option<View>> {
 }
 
 fn main() -> EngineResult<()> {
+    let args: Vec<String> = std::env::args().collect();
+    if args.get(1).map(String::as_str) == Some("--video-test") {
+        return videotest::run(&args[2..]).map_err(EngineError::InvalidValue);
+    }
     let (settings, settings_problem) = match settings::Settings::load_from(&settings::Settings::path()) {
         Ok(s) => (s, None),
         Err(e) => (settings::Settings::default(), Some(e)),

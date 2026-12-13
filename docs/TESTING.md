@@ -207,3 +207,6 @@ See the landing sections below.
 - verify `PALACE_VIEW=back` (the fullest gallery's way back, the medallion top right): green
   marble surround, gilt flutes, name plate on it. `PALACE_ZFIGHT=1 PALACE_VIEW=back`: 0 fighting pairs.
 - Not run: closing and restarting on Arnd's PC (place restored), the medallion click by hand.
+- `memory_palace --video-test <out folder> <video>...` (Windows): header, shell poster, the
+  decoder's native and negotiated types, the first samples' buffers (raw `.yuv` dumps), the
+  first frame and two seconds of the player, as PNGs and `report.txt` in the out folder.
