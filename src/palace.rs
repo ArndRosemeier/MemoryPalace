@@ -452,6 +452,19 @@ impl Palace {
         names.join("/")
     }
 
+    /// The room with this key ([`Self::room_key`]), if the library still
+    /// has it. Rooms made on the way (behind map obelisks) are not found:
+    /// they exist only for one visit.
+    pub fn node_by_key(&self, key: &str) -> Option<usize> {
+        let end = self.side_first.unwrap_or(self.tree.nodes.len());
+        (0..end).find(|&n| self.room_key(n) == key)
+    }
+
+    /// A room made on the way (behind a map obelisk), not kept between starts.
+    pub fn is_passing(&self, node: usize) -> bool {
+        self.side_first.is_some_and(|f| node >= f)
+    }
+
     fn aspects(&self, node: usize) -> Vec<f32> {
         self.tree.nodes[node].items.iter().map(|&i| self.lib.media[i].aspect()).collect()
     }
@@ -572,7 +585,7 @@ impl Palace {
         let n = self.tree.nodes[node].clone();
         let origin = Vec3::new(cell.0 as f32 * CELL, 0.0, cell.1 as f32 * CELL);
         let style = build::style(&look).map_err(EngineError::InvalidValue)?;
-        let mut meshes = build::room_meshes(&plan, &style)?;
+        let mut meshes = build::room_meshes(&plan, &style, n.parent.is_some())?;
         build::dress(&mut meshes, &look)?;
         let at = Place::new(origin.x, origin.y, origin.z);
         let mut entities = Vec::new();
@@ -581,6 +594,8 @@ impl Palace {
             ("floor", meshes.floor),
             ("ceiling", meshes.ceiling),
             ("stone", meshes.stone),
+            ("marble", meshes.marble),
+            ("gilt", meshes.gilt),
             ("frames", meshes.frames),
             ("mats", meshes.mats),
             ("wood", meshes.wood),

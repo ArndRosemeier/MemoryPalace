@@ -279,7 +279,7 @@ pub fn yuv_to_rgba(buf: &[u8], pitch: usize, coded_h: usize, w: u32, h: u32, f: 
 /// Turn an RGBA picture `turn` quarter turns clockwise.
 #[cfg_attr(not(windows), allow(dead_code))] // used by the Windows decoder
 fn turn_rgba(small: Vec<u8>, sw: usize, sh: usize, turn: u8) -> Vec<u8> {
-    if turn % 4 == 0 {
+    if turn.is_multiple_of(4) {
         return small;
     }
     let ow = if turn % 2 == 1 { sh } else { sw };

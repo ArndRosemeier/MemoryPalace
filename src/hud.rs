@@ -82,3 +82,50 @@ impl Hints {
         }
     }
 }
+
+/// The brass medallion in the top right corner that takes the visitor
+/// straight back to the entrance hall (Arnd: "a UI button to return to the
+/// entrance hall immediately"): an engraved temple front on a brass disc,
+/// no words. Returns true when it is clicked.
+pub fn home_button(ctx: &egui::Context) -> bool {
+    const R: f32 = 25.0;
+    let screen = ctx.screen_rect();
+    let center = Pos2::new(screen.right() - 22.0 - R, screen.top() + 22.0 + R);
+    let rect = egui::Rect::from_center_size(center, egui::vec2(2.0 * R, 2.0 * R));
+    let mut clicked = false;
+    egui::Area::new(egui::Id::new("home button")).order(egui::Order::Foreground).fixed_pos(rect.min).show(ctx, |ui| {
+        let (rect, response) = ui.allocate_exact_size(rect.size(), egui::Sense::click());
+        let response = response.on_hover_text("Back to the entrance hall (Home key)");
+        clicked = response.clicked();
+        let hot = response.hovered();
+        let c = rect.center();
+        let p = ui.painter();
+        let lift = if hot { 1.12 } else { 1.0 };
+        let tone =
+            |r: u8, g: u8, b: u8| Color32::from_rgb((r as f32 * lift).min(255.0) as u8, (g as f32 * lift).min(255.0) as u8, (b as f32 * lift).min(255.0) as u8);
+        // A soft shadow, the dark bezel, the brass face lit from the top left.
+        p.circle_filled(c + egui::vec2(1.5, 2.5), R + 1.0, Color32::from_black_alpha(110));
+        p.circle_filled(c, R, tone(70, 46, 20));
+        p.circle_filled(c, R - 2.5, tone(150, 108, 44));
+        p.circle_filled(c + egui::vec2(-2.0, -2.5), R - 5.0, tone(196, 152, 72));
+        p.circle_filled(c + egui::vec2(-4.0, -5.0), R - 12.0, tone(214, 174, 96));
+        p.circle_stroke(c, R - 4.0, egui::Stroke::new(1.0_f32, tone(110, 78, 32)));
+        // The engraving: a pediment on two columns round an arched door.
+        let ink = tone(62, 40, 16);
+        let s = R / 25.0;
+        let at = |x: f32, y: f32| c + egui::vec2(x * s, y * s);
+        p.add(egui::Shape::convex_polygon(vec![at(-13.0, -5.0), at(0.0, -14.0), at(13.0, -5.0)], ink, egui::Stroke::NONE));
+        p.rect_filled(egui::Rect::from_min_max(at(-12.0, -4.0), at(12.0, -2.0)), 0.0, ink);
+        p.rect_filled(egui::Rect::from_min_max(at(-12.0, 11.0), at(12.0, 13.0)), 0.0, ink);
+        for x in [-11.0, -7.5, 7.5, 11.0] {
+            p.rect_filled(egui::Rect::from_min_max(at(x - 1.0, -2.0), at(x + 1.0, 11.0)), 0.0, ink);
+        }
+        let mut door = vec![at(-4.0, 11.0), at(4.0, 11.0)];
+        for k in 0..=8 {
+            let a = std::f32::consts::PI * k as f32 / 8.0;
+            door.push(at(4.0 * a.cos(), 3.0 - 4.0 * a.sin()));
+        }
+        p.add(egui::Shape::convex_polygon(door, ink, egui::Stroke::NONE));
+    });
+    clicked
+}

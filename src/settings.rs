@@ -24,11 +24,25 @@ pub struct Settings {
     pub vsync: bool,
     /// Rendering quality: 0 low, 1 medium, 2 high.
     pub quality: u8,
+    /// Where the visitor stood when the app last closed (Arnd: "persist the
+    /// last position where the user was"); the next start begins there.
+    pub last: Option<Spot>,
+}
+
+/// A place in a library: the room (by its key, which survives rebuilds),
+/// the feet relative to that room's origin, and the view.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Spot {
+    pub folder: PathBuf,
+    pub room: String,
+    pub at: [f32; 3],
+    pub yaw: f32,
+    pub pitch: f32,
 }
 
 impl Default for Settings {
     fn default() -> Settings {
-        Settings { folder: None, picture_lights: 1.0, room_lights: 1.0, walk_speed: 1.0, look_speed: 1.0, vsync: false, quality: 2 }
+        Settings { folder: None, picture_lights: 1.0, room_lights: 1.0, walk_speed: 1.0, look_speed: 1.0, vsync: false, quality: 2, last: None }
     }
 }
 
@@ -68,13 +82,14 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("palace-settings-{}", std::process::id()));
         let path = dir.join("settings.json");
         assert_eq!(Settings::load_from(&path).unwrap(), Settings::default());
-        let s = Settings { folder: Some(PathBuf::from("/photos")), walk_speed: 1.8, vsync: true, ..Settings::default() };
+        let last = Some(Spot { folder: PathBuf::from("/photos"), room: "Folders/2024".into(), at: [1.5, 0.0, -2.0], yaw: 90.0, pitch: -5.0 });
+        let s = Settings { folder: Some(PathBuf::from("/photos")), walk_speed: 1.8, vsync: true, last, ..Settings::default() };
         s.save_to(&path).unwrap();
         assert_eq!(Settings::load_from(&path).unwrap(), s);
         // A file from before the settings machine still opens, with defaults.
         std::fs::write(&path, r#"{ "folder": "/old" }"#).unwrap();
         let old = Settings::load_from(&path).unwrap();
-        assert_eq!((old.folder, old.walk_speed, old.quality), (Some(PathBuf::from("/old")), 1.0, 2));
+        assert_eq!((old.folder, old.walk_speed, old.quality, old.last), (Some(PathBuf::from("/old")), 1.0, 2, None));
         std::fs::write(&path, "{ not json").unwrap();
         assert!(Settings::load_from(&path).is_err());
         let _ = std::fs::remove_dir_all(dir);

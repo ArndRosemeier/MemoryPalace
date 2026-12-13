@@ -140,6 +140,10 @@ struct App {
     view_set: bool,
     /// The fading key hints.
     hints: hud::Hints,
+    /// The home medallion was pressed: back to the entrance hall at full black.
+    going_home: bool,
+    /// Seconds since the visitor's place was last looked at for saving.
+    spot_clock: f32,
     /// PALACE_ZFIGHT=1: scan the built rooms for z-fighting once, print it and fail the verify run on any.
     zfight: Option<bool>,
 }
@@ -155,6 +159,8 @@ enum View {
     Gallery,
     /// A close look at the first video (PALACE_VIDEO_PLAY=1 plays it).
     Video,
+    /// The fullest gallery's way back (green marble), from across the room.
+    Back,
     Closeup,
     Edit,
     Title,
@@ -180,7 +186,10 @@ fn view_from_env() -> EngineResult<Option<View>> {
         Some("title") => Ok(Some(View::Title)),
         Some("door") => Ok(Some(View::Door)),
         Some("map") => Ok(Some(View::Map)),
-        Some(other) => Err(EngineError::InvalidValue(format!("PALACE_VIEW={other:?}: use hall, hallwide, gallery, video, closeup, edit, title, door or map"))),
+        Some("back") => Ok(Some(View::Back)),
+        Some(other) => {
+            Err(EngineError::InvalidValue(format!("PALACE_VIEW={other:?}: use hall, hallwide, gallery, video, back, closeup, edit, title, door or map")))
+        }
     }
 }
 
@@ -217,6 +226,8 @@ fn main() -> EngineResult<()> {
         view_set: false,
         hints: hud::Hints::default(),
         zfight: engine::env::flag("PALACE_ZFIGHT", false).then_some(false),
+        going_home: false,
+        spot_clock: 0.0,
     };
     let settings = Settings::default().window(1600, 900).vsync(false);
     Engine::run_with_settings("Memory palace", settings, move |world, frame| app.frame(world, frame))
@@ -260,9 +271,17 @@ impl App {
         if frame.first {
             hud::install_fonts(frame.ui.ctx());
             setup_scene(world);
+            // The close button saves where the visitor stands first.
+            world.set_handle_close(true);
             self.stage = Some(self.open(world)?);
         }
         let mut stage = self.stage.take().expect("stage");
+        if world.take_close_requested() {
+            if let Stage::Walking { palace, walker, .. } = &stage {
+                self.remember_spot(palace, walker);
+            }
+            world.request_exit();
+        }
         let next = match &mut stage {
             Stage::Loading { corridor, loader, scan, started } => self.loading(world, frame, corridor, loader, scan, *started)?,
             Stage::Walking { palace, walker, rescan, pending, demo } => self.walking(world, frame, palace, walker, rescan, pending, demo)?,
@@ -345,6 +364,60 @@ impl App {
         }
     }
 
+    /// Save where the visitor stands (room, feet, view) when it changed, at
+    /// most once a second and on closing. Fixed views and the
+    /// demo leave the saved place alone.
+    fn remember_spot(&mut self, palace: &Palace, walker: &Walker) {
+        if self.view.is_some() || self.demo {
+            return;
+        }
+        let (Some(folder), Some(room)) = (self.root.clone(), palace.rooms.get(&palace.current)) else { return };
+        if palace.is_passing(palace.current) {
+            return;
+        }
+        let at = walker.feet - room.origin;
+        let spot = settings::Spot { folder, room: palace.room_key(palace.current), at: at.to_array(), yaw: walker.yaw, pitch: walker.pitch };
+        let same = self.settings.last.as_ref().is_some_and(|o| {
+            o.folder == spot.folder
+                && o.room == spot.room
+                && Vec3::from(o.at).distance(at) < 0.25
+                && (o.yaw - spot.yaw).abs() < 5.0
+                && (o.pitch - spot.pitch).abs() < 5.0
+        });
+        if same {
+            return;
+        }
+        self.settings.last = Some(spot);
+        if let Err(e) = self.settings.save_to(&settings::Settings::path()) {
+            self.notice = Some(format!("Your place could not be remembered for next time: {e}"));
+        }
+    }
+
+    /// Back where the visitor stood when the app closed, if that room is in
+    /// this library still (rooms are found by key, so a rescan keeps them).
+    fn restore_spot(&mut self, world: &mut World, palace: &mut Palace) -> EngineResult<Option<Walker>> {
+        if self.view.is_some() || self.demo {
+            return Ok(None);
+        }
+        let Some(spot) = self.settings.last.clone() else { return Ok(None) };
+        if self.root.as_deref() != Some(spot.folder.as_path()) {
+            return Ok(None);
+        }
+        let Some(node) = palace.node_by_key(&spot.room) else { return Ok(None) };
+        if node != Tree::ROOT {
+            palace.ensure_around(world, node)?;
+        }
+        let room = &palace.rooms[&node];
+        let feet = room.origin + Vec3::from(spot.at);
+        // A room reshaped since: its middle, never outside the walls.
+        if !room.contains(feet) {
+            return Ok(Some(start_pose_in(palace, node)));
+        }
+        let mut w = Walker::new(feet, spot.yaw);
+        w.pitch = spot.pitch.clamp(-80.0, 80.0);
+        Ok(Some(w))
+    }
+
     fn enter_palace(&mut self, world: &mut World, lib: Library, rescan: Option<Scan>) -> EngineResult<Stage> {
         if let (true, Some(root)) = (lib.media.is_empty(), &self.root) {
             self.notice = Some(format!("No photos or videos found in {}", root.display()));
@@ -354,7 +427,10 @@ impl App {
         self.raise_console(world, &palace)?;
         self.map.clear(world);
         self.map.set_points(&palace);
-        let walker = self.start_pose(&palace);
+        let walker = match self.restore_spot(world, &mut palace)? {
+            Some(w) => w,
+            None => self.start_pose(&palace),
+        };
         let demo = self.demo.then(Demo::default);
         Ok(Stage::Walking { palace, walker, rescan, pending: None, demo })
     }
@@ -437,6 +513,16 @@ impl App {
                 if let Some(folder) = self.opening.take() {
                     return self.switch_to(world, palace, folder).map(Some);
                 }
+                if std::mem::take(&mut self.going_home) {
+                    palace.stop_video(world);
+                    self.editor.set_on(world, false);
+                    palace.ensure_around(world, Tree::ROOT)?;
+                    let hall_at = palace.rooms.get(&Tree::ROOT).map(|r| r.origin);
+                    if hall_at != self.console_hall {
+                        self.raise_console(world, palace)?;
+                    }
+                    *walker = self.start_pose(palace);
+                }
                 if let Some(lib) = pending.take() {
                     // A changed library: rebuild from the entrance hall.
                     palace.clear(world);
@@ -517,6 +603,29 @@ impl App {
         let hall_at = palace.rooms.get(&Tree::ROOT).map(|r| r.origin);
         if hall_at.is_some() && hall_at != self.console_hall {
             self.raise_console(world, palace)?;
+        }
+        // The hall taken down: so is its console, or it would stand in
+        // whatever room is built on that ground next (Arnd found it in a
+        // photo room).
+        if hall_at.is_none() && self.console.is_some() {
+            if let Some(mut c) = self.console.take() {
+                c.clear(world);
+            }
+            self.console_hall = None;
+        }
+        // Home: the brass medallion (or the Home key) away from the hall.
+        // (Shown in the Back view too, for its screenshot.)
+        if matches!(self.view, None | Some(View::Back)) && demo.is_none() && palace.current != Tree::ROOT && self.fade.is_none() {
+            let home = hud::home_button(frame.ui.ctx()) || frame.ui.ctx().input(|i| i.key_pressed(egui::Key::Home));
+            if home {
+                self.going_home = true;
+                self.fade = Some(Fade { t: 0.0, swapped: false });
+            }
+        }
+        self.spot_clock += frame.dt;
+        if self.spot_clock >= 1.0 && self.fade.is_none() {
+            self.spot_clock = 0.0;
+            self.remember_spot(palace, walker);
         }
         palace.tick_lights(world, frame.dt)?;
         let (yaw, pitch) = walker.view();
@@ -682,7 +791,12 @@ fn setup_scene(world: &mut World) {
 
 /// Stand in the middle of the entrance hall facing its first door.
 fn start_pose(palace: &Palace) -> Walker {
-    let room = &palace.rooms[&Tree::ROOT];
+    start_pose_in(palace, Tree::ROOT)
+}
+
+/// Stand in the middle of a built room facing its first door.
+fn start_pose_in(palace: &Palace, node: usize) -> Walker {
+    let room = &palace.rooms[&node];
     let (lo, hi) = room.plan.floor.iter().fold((Vec2::splat(f32::MAX), Vec2::splat(f32::MIN)), |(lo, hi), p| (lo.min(*p), hi.max(*p)));
     let c = (lo + hi) * 0.5;
     let feet = room.origin + Vec3::new(c.x, 0.0, c.y);
@@ -762,6 +876,17 @@ fn stage_view(world: &mut World, frame: &Frame, palace: &mut Palace, walker: &mu
     *walker = Walker::new(feet, palace::yaw_of(aim - feet));
     walker.turn(0.0, 6.0);
     match view {
+        View::Back => {
+            let room = &palace.rooms[&node];
+            if let Some(d) = room.doors.first() {
+                let mut back = 7.0;
+                while back > 2.0 && !room.contains(d.at + d.normal * back) {
+                    back -= 0.5;
+                }
+                *walker = Walker::new(d.at + d.normal * back, palace::yaw_of(-d.normal));
+                walker.turn(0.0, 8.0);
+            }
+        }
         View::Closeup => {
             if let Some(p) = palace.rooms[&node].pictures.get(3).or(palace.rooms[&node].pictures.first()) {
                 walker.look_at(p.center, p.normal, p.h, p.w, FOV, frame.aspect);

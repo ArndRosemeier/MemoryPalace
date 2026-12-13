@@ -20,6 +20,11 @@ pub struct RoomMeshes {
     pub mats: Mesh,
     /// Dado panelling: dark wood along the lower walls.
     pub wood: Mesh,
+    /// The surround of the way back: dark green marble (Arnd: "Doors
+    /// leading back need to be visually distinct").
+    pub marble: Mesh,
+    /// Plain gilt metal (no wood grain): the way back's flutes.
+    pub gilt: Mesh,
 }
 
 /// The palette of the marble gallery style.
@@ -97,9 +102,16 @@ pub fn picture_quad(w: f32, h: f32, color: Color) -> EngineResult<Mesh> {
     Ok(m)
 }
 
-pub fn room_meshes(plan: &Plan, style: &Style) -> EngineResult<RoomMeshes> {
+/// Colour of the way back's marble: verde antico, dark and green.
+const VERDE: Color = Color { r: 0.06, g: 0.2, b: 0.13, a: 1.0 };
+
+/// The room's meshes. `back`: the plan's first door leads back toward the
+/// entrance hall; its surround is dark green marble with gilt fluting.
+pub fn room_meshes(plan: &Plan, style: &Style, back: bool) -> EngineResult<RoomMeshes> {
     let mut walls = Mesh::new();
     let mut stone = Mesh::new();
+    let mut marble = Mesh::new();
+    let mut gilt = Mesh::new();
     let mut frames = Mesh::new();
     let mut mats = Mesh::new();
     let mut wood = Mesh::new();
@@ -157,35 +169,42 @@ pub fn room_meshes(plan: &Plan, style: &Style) -> EngineResult<RoomMeshes> {
             push_box(&mut stone, c, d, up, n, Vec3::new(len * 0.5 + depth, hh, depth * 0.5 + 0.005), style.stone)?;
         }
         // Over each door, the wall above the opening, and a carved surround.
-        for door in plan.doors.iter().filter(|dr| dr.edge == e) {
+        for (k, door) in plan.doors.iter().enumerate().filter(|(_, dr)| dr.edge == e) {
             let c = a3 + d * door.at;
+            // The way back stands out: green marble, gilt flutes.
+            let way_back = back && k == 0;
+            let (surround, sc) = if way_back { (&mut marble, VERDE) } else { (&mut stone, style.stone) };
             let lintel = c - n * (WALL_T * 0.5) + up * ((DOOR_H + h) * 0.5);
             push_box(&mut walls, lintel, d, up, n, Vec3::new(DOOR_W * 0.5, (h - DOOR_H) * 0.5, WALL_T * 0.5), style.wall)?;
             for side in [-1.0f32, 1.0] {
                 let x = side * (DOOR_W * 0.5 + 0.17);
                 // Pilaster on a plinth, under a capital.
                 let post = c + d * x + n * 0.06 + up * (DOOR_H * 0.5);
-                push_box(&mut stone, post, d, up, n, Vec3::new(0.15, DOOR_H * 0.5, 0.12), style.stone)?;
+                push_box(surround, post, d, up, n, Vec3::new(0.15, DOOR_H * 0.5, 0.12), sc)?;
                 let plinth = c + d * x + n * 0.08 + up * 0.17;
-                push_box(&mut stone, plinth, d, up, n, Vec3::new(0.2, 0.17, 0.15), style.stone)?;
+                push_box(surround, plinth, d, up, n, Vec3::new(0.2, 0.17, 0.15), sc)?;
                 let capital = c + d * x + n * 0.08 + up * (DOOR_H - 0.06);
-                push_box(&mut stone, capital, d, up, n, Vec3::new(0.21, 0.07, 0.15), style.stone)?;
+                push_box(surround, capital, d, up, n, Vec3::new(0.21, 0.07, 0.15), sc)?;
                 // Fluting: two shallow grooves read as raised strips.
                 for f in [-0.07f32, 0.0, 0.07] {
                     let strip = c + d * (x + f) + n * 0.185 + up * (DOOR_H * 0.5);
-                    push_box(&mut stone, strip, d, up, n, Vec3::new(0.018, DOOR_H * 0.42, 0.006), style.stone)?;
+                    if way_back {
+                        push_box(&mut gilt, strip, d, up, n, Vec3::new(0.018, DOOR_H * 0.42, 0.006), rgb(236, 196, 112))?;
+                    } else {
+                        push_box(surround, strip, d, up, n, Vec3::new(0.018, DOOR_H * 0.42, 0.006), sc)?;
+                    }
                 }
                 // Reveal: the stone lining the opening's sides.
                 let reveal = c + d * (side * (DOOR_W * 0.5 - 0.025)) - n * (WALL_T * 0.5) + up * (DOOR_H * 0.5 + 0.01);
-                push_box(&mut stone, reveal, d, up, n, Vec3::new(0.035, DOOR_H * 0.5 + 0.01, WALL_T * 0.5 + 0.06), style.stone)?;
+                push_box(surround, reveal, d, up, n, Vec3::new(0.035, DOOR_H * 0.5 + 0.01, WALL_T * 0.5 + 0.06), sc)?;
             }
             // Entablature: architrave, frieze, projecting cornice.
             let arch = c + n * 0.08 + up * (DOOR_H + 0.06);
-            push_box(&mut stone, arch, d, up, n, Vec3::new(DOOR_W * 0.5 + 0.4, 0.08, 0.13), style.stone)?;
+            push_box(surround, arch, d, up, n, Vec3::new(DOOR_W * 0.5 + 0.4, 0.08, 0.13), sc)?;
             let frieze = c + n * 0.06 + up * (DOOR_H + 0.3);
-            push_box(&mut stone, frieze, d, up, n, Vec3::new(DOOR_W * 0.5 + 0.36, 0.14, 0.1), style.stone)?;
+            push_box(surround, frieze, d, up, n, Vec3::new(DOOR_W * 0.5 + 0.36, 0.14, 0.1), sc)?;
             let top = c + n * 0.12 + up * (DOOR_H + 0.5);
-            push_box(&mut stone, top, d, up, n, Vec3::new(DOOR_W * 0.5 + 0.48, 0.06, 0.18), style.stone)?;
+            push_box(surround, top, d, up, n, Vec3::new(DOOR_W * 0.5 + 0.48, 0.06, 0.18), sc)?;
             // No keystone: the door's name plate sits on the frieze there.
         }
     }
@@ -209,7 +228,7 @@ pub fn room_meshes(plan: &Plan, style: &Style) -> EngineResult<RoomMeshes> {
     coffers(plan, &mut stone, style.stone)?;
     let floor = flat(plan, 0.0, true, style.floor)?;
     let ceiling = flat(plan, h, false, style.ceiling)?;
-    Ok(RoomMeshes { walls, floor, ceiling, stone, frames, mats, wood })
+    Ok(RoomMeshes { walls, floor, ceiling, stone, frames, mats, wood, marble, gilt })
 }
 
 /// A room's name as raised gilt capitals between two gilt rules with
@@ -559,6 +578,9 @@ pub fn dress(m: &mut RoomMeshes, look: &crate::edit::Look) -> EngineResult<()> {
         mesh.set_surface_material(SurfaceMaterial { roughness: f.roughness, ..SurfaceMaterial::default() });
     }
     texgen::layer(FacadeLayer::Limestone).apply_scaled(&mut m.stone, 1.6)?;
+    texgen::layer(FacadeLayer::Marble).apply_scaled(&mut m.marble, 1.2)?;
+    m.marble.set_surface_material(SurfaceMaterial { roughness: 0.22, ..SurfaceMaterial::default() });
+    m.gilt.set_surface_material(SurfaceMaterial { roughness: 0.3, metallic: 0.9, ..SurfaceMaterial::default() });
     texgen::layer(MedievalLayer::Oak).apply_scaled(&mut m.frames, 0.6)?;
     texgen::layer(MedievalLayer::Oak).apply_scaled(&mut m.wood, 1.2)?;
     m.wood.set_surface_material(SurfaceMaterial { roughness: 0.42, ..SurfaceMaterial::default() });
@@ -621,13 +643,15 @@ mod tests {
     }
 
     fn check_plan(plan: &crate::plan::Plan, look: &crate::edit::Look, what: &str) {
-        let m = room_meshes(plan, &style(look).unwrap()).unwrap();
+        let m = room_meshes(plan, &style(look).unwrap(), !plan.doors.is_empty()).unwrap();
         let mut check = ZFightCheck::new().options(zfight_rule());
         for (name, mesh) in [
             ("walls", &m.walls),
             ("floor", &m.floor),
             ("ceiling", &m.ceiling),
             ("stone", &m.stone),
+            ("marble", &m.marble),
+            ("gilt", &m.gilt),
             ("frames", &m.frames),
             ("mats", &m.mats),
             ("wood", &m.wood),
@@ -666,9 +690,9 @@ mod tests {
     #[test]
     fn door_plates_never_z_fight() {
         let plan = crate::plan::plan_room(&crate::plan::Needs { aspects: &[], child_doors: 5, has_back_door: true });
-        let m = room_meshes(&plan, &style(&crate::edit::Look::default()).unwrap()).unwrap();
+        let m = room_meshes(&plan, &style(&crate::edit::Look::default()).unwrap(), true).unwrap();
         let mut check = ZFightCheck::new().options(zfight_rule());
-        for (name, mesh) in [("walls", &m.walls), ("stone", &m.stone), ("wood", &m.wood)] {
+        for (name, mesh) in [("walls", &m.walls), ("stone", &m.stone), ("marble", &m.marble), ("wood", &m.wood)] {
             check.add(name, mesh, Place::new(0.0, 0.0, 0.0));
         }
         let (brass, glow) = sconce().unwrap();

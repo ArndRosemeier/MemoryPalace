@@ -198,3 +198,10 @@ See the landing sections below.
   short buffers refused); a P010 and an NV12 dump of an iPhone HLG frame (ffmpeg) through
   `yuv_to_rgba` look like ffmpeg's own frame, turned upright.
 
+## Landing 12 (last place, home medallion, doors back), 2026-12-13
+
+- `cargo test --release`: 65 passed (settings round trip now carries a place).
+- `cargo test --release -- --ignored`: passed.
+- verify `PALACE_VIEW=back` (the fullest gallery's way back, the medallion top right): green
+  marble surround, gilt flutes, name plate on it. `PALACE_ZFIGHT=1 PALACE_VIEW=back`: 0 fighting pairs.
+- Not run: closing and restarting on Arnd's PC (place restored), the medallion click by hand.

@@ -44,14 +44,14 @@
 - `places.rs`: town names for the map doors (Natural Earth populated places, `assets/map/places.bin`): each picture is pinned to the most prominent town within 60 km.
 - `wallmap.rs`: the wall map in the Places hall: the world (80° N to 60° S) on two framed panels, cut into tiles painted finer near the visitor (210, 700, 1500 px/m), a ray hit test, the gilt mark of a dragged area.
 - `maproom.rs`: the Places map hall: floor disc painted in the background for the area marked on the wall map (click and drag), obelisk doors for the pictures inside it that rise and sink, a door that swings open into a gallery made for it (`Palace::open_side`), lamps over the map.
-- `settings.rs`: the last folder, between starts.
+- `settings.rs`: the last folder and the visitor's last place (`Spot`), between starts.
 - `browse.rs`: the folder selector's listing (drives, the way up, subfolders; unreadable folders say why).
 - `console.rs`: the Jules Verne console in the entrance hall and the emblems over the wing doors.
 - `furnish.rs`: the entrance hall's furnishings (props from AssetGenerator `tools/props/hall.py`), placed by rules on wall runs clear of doors; their footprints are the room's obstacles.
 - `engrave.rs`: engraved brass plates and enamel gauge faces as pictures.
 - `plan.rs`: room polygons (CCW in x/z), doors, hanging, triangulation.
 - `build.rs`: room meshes (walls, dado panelling, skirting, stepped cornice, coffered ceiling, carved door surrounds, deep gilt frames, mats, wall sconces), finishes and texture layers.
-- `hud.rs`: fonts (Alegreya Sans, Cinzel, IM Fell English; OFL, in `assets/fonts/`), key hints that fade.
+- `hud.rs`: fonts (Alegreya Sans, Cinzel, IM Fell English; OFL, in `assets/fonts/`), key hints that fade, the brass home medallion (`home_button`).
 - `lettering.rs`: raised 3D letters from a font (ttf-parser outlines, lyon fill, extruded sides).
 - `edit.rs`: room shapes the visitor makes: wall, corner, ceiling and nook operations, checks, picking. Pure, tested.
 - `editor.rs`: edit mode input: hover outline, selection, wheel notches, undo, finish swatches, debounced saves.
