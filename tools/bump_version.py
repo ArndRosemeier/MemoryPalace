@@ -74,6 +74,16 @@ def cargo(build: int) -> None:
     toml = ROOT / "Cargo.toml"
     text = toml.read_text(encoding="utf-8")
     toml.write_text(re.sub(r'(?m)^version = "[^"]*"', f'version = "{build // 1000}.{build % 1000}.0"', text, count=1), encoding="utf-8")
+    # Cargo.lock carries the app's version too: left behind, the first build
+    # rewrites it, and that local change then blocks the next pull (Arnd's
+    # start.bat stopped at 0.101 that way).
+    lock = ROOT / "Cargo.lock"
+    if lock.exists():
+        text = lock.read_text(encoding="utf-8")
+        lock.write_text(
+            re.sub(r'(name = "memory_palace"\nversion = )"[^"]*"', rf'\1"{build // 1000}.{build % 1000}.0"', text, count=1),
+            encoding="utf-8",
+        )
 
 
 def check(ref: str) -> None:

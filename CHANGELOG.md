@@ -2,6 +2,10 @@
 
 Newest first. Every push to main adds one entry: `python tools/bump_version.py "what it brings"`.
 
+## 0.103 (2026-12-13)
+
+- A new version no longer leaves Cargo.lock behind, so start.bat's update is not blocked by a local change after a build
+
 ## 0.102 (2026-12-13)
 
 - The wall map zooms at once under the wheel (the sharp picture follows in a moment), and towns are named on it and on the floor once you zoom in a little: capitals first, smaller towns closer in
