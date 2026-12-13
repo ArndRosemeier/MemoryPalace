@@ -3,9 +3,11 @@
 //! world, never through a window.
 //!
 //! - The **name drum** carries engraved brass plates: the folders where the
-//!   selector stands. The wheel (over the drum) or the crank turns it; a
-//!   click on the plate facing you goes into that folder; the chevron plate
-//!   goes up a level.
+//!   selector stands. The wheel (over the drum) turns it either way; the
+//!   right crank turns on, the left crank back; a click on the drum above
+//!   its axle rolls it back, below on; a click on any other plate turns it
+//!   to the front; a click on the plate facing you goes into that folder;
+//!   the chevron plate goes up a level.
 //! - The **lever** with the garnet knob opens the folder the drum faces (or,
 //!   facing the chevron, the folder being shown) as the palace's library.
 //! - Two **gauges**: how many pictures the palace holds (log scale), and a
@@ -37,6 +39,8 @@ const PLATE_T: f32 = 0.008;
 const SLOTS: usize = 12;
 /// The crank's axle (right end of the drum axle) and the lever's pivot.
 const CRANK: Vec3 = Vec3::new(0.36, 1.15, 0.06);
+/// The second crank, on the drum axle's left end (turns back).
+const CRANK_BACK: Vec3 = Vec3::new(-0.36, 1.15, 0.06);
 const LEVER: Vec3 = Vec3::new(0.53, 0.955, 0.3);
 const LEVER_REST: f32 = -20.0;
 const LEVER_PULLED: f32 = 42.0;
@@ -123,9 +127,13 @@ pub enum Action {
 enum Control {
     /// A plate on the drum, by entry index.
     Plate(usize),
-    /// The drum itself (for the wheel).
-    Drum,
+    /// The drum itself: a click above the axle rolls it back, below on.
+    Drum {
+        back: bool,
+    },
+    /// The right crank turns on to the next entries, the left one back.
     Crank,
+    CrankBack,
     Lever,
 }
 
@@ -148,6 +156,7 @@ pub struct Console {
     fixed: Vec<EntityId>,
     drum: Vec<EntityId>,
     crank: Vec<EntityId>,
+    crank_back: Vec<EntityId>,
     lever: Vec<EntityId>,
     needles: Vec<EntityId>,
     register: Option<(EntityId, u64)>,
@@ -163,6 +172,8 @@ pub struct Console {
     pull: Option<f32>,
     fired: bool,
     hover: Option<Control>,
+    /// Subfolder counts of folders hovered so far (for the tooltips).
+    inside: std::collections::HashMap<PathBuf, usize>,
     wheel: f32,
     needle: [f32; 2],
     /// Reported for verify runs: what the console last did.
@@ -187,6 +198,7 @@ impl Console {
             fixed: Vec::new(),
             drum: Vec::new(),
             crank: Vec::new(),
+            crank_back: Vec::new(),
             lever: Vec::new(),
             needles: Vec::new(),
             register: None,
@@ -199,6 +211,7 @@ impl Console {
             pull: None,
             fired: false,
             hover: None,
+            inside: std::collections::HashMap::new(),
             wheel: 0.0,
             needle: [engrave::pictures_angle(0), -engrave::SWEEP_DEG * 0.5],
             last: "",
@@ -215,6 +228,7 @@ impl Console {
         }
         for part in &kit.crank.parts {
             con.crank.push(world.place(part.clone(), at)?);
+            con.crank_back.push(world.place(part.clone(), at)?);
         }
         for part in &kit.lever.parts {
             con.lever.push(world.place(part.clone(), at)?);
@@ -236,6 +250,14 @@ impl Console {
         let above = con.world(Vec3::new(0.0, 3.2, 0.9));
         let aim = con.world(Vec3::new(0.0, 1.0, 0.0));
         con.lamps.push(world.add_lamp(Lamp::spot(above, (aim - above).normalize(), 55.0, rgb(255, 228, 196), 2.2, 5.0))?);
+        // A narrow amber beam on the plate that faces the visitor: the one
+        // a click goes into and the lever opens.
+        let r = FRONT_DEG.to_radians();
+        let n = Vec3::new(0.0, r.sin(), r.cos());
+        let face = AXLE + n * PLATE_R;
+        let from = face + n * 0.55 + Vec3::Y * 0.25;
+        let (fw, ff) = (con.world(from), con.world(face));
+        con.lamps.push(world.add_lamp(Lamp::spot(fw, (ff - fw).normalize(), 14.0, rgb(255, 196, 120), 2.6, 1.4))?);
         con.raise_emblems(world, kit, palace)?;
         con.sync(world)?;
         Ok(con)
@@ -266,7 +288,14 @@ impl Console {
     }
 
     pub fn clear(&mut self, world: &mut World) {
-        let all = self.fixed.drain(..).chain(self.drum.drain(..)).chain(self.crank.drain(..)).chain(self.lever.drain(..)).chain(self.needles.drain(..));
+        let all = self
+            .fixed
+            .drain(..)
+            .chain(self.drum.drain(..))
+            .chain(self.crank.drain(..))
+            .chain(self.crank_back.drain(..))
+            .chain(self.lever.drain(..))
+            .chain(self.needles.drain(..));
         for e in all.collect::<Vec<_>>() {
             world.despawn(e);
         }
@@ -345,6 +374,12 @@ impl Console {
         let c = self.world(CRANK);
         for &e in &self.crank {
             world.set_place(e, Place::new(c.x, c.y, c.z).with_yaw_deg(self.yaw).with_pitch_deg(drum_turn * 3.0))?;
+        }
+        // Mirrored onto the left end: turned half round, so its own pitch
+        // runs the other way for the same turn of the axle.
+        let c = self.world(CRANK_BACK);
+        for &e in &self.crank_back {
+            world.set_place(e, Place::new(c.x, c.y, c.z).with_yaw_deg(self.yaw + 180.0).with_pitch_deg(-drum_turn * 3.0))?;
         }
         let pull = match self.pull {
             Some(t) => {
@@ -449,8 +484,12 @@ impl Console {
                 take(Some(t), Control::Plate(i));
             }
         }
-        take(slab(o, d, Vec3::new(-0.3, 0.95, -0.15), Vec3::new(0.3, 1.36, 0.27)).map(|t| t + 0.02), Control::Drum);
+        if let Some(t) = slab(o, d, Vec3::new(-0.3, 0.95, -0.15), Vec3::new(0.3, 1.36, 0.27)) {
+            let back = (o + d * t).y > AXLE.y;
+            take(Some(t + 0.02), Control::Drum { back });
+        }
         take(slab(o, d, Vec3::new(0.33, 0.95, -0.15), Vec3::new(0.56, 1.36, 0.25)), Control::Crank);
+        take(slab(o, d, Vec3::new(-0.56, 0.95, -0.15), Vec3::new(-0.33, 1.36, 0.25)), Control::CrankBack);
         take(slab(o, d, Vec3::new(0.46, 0.9, 0.0), Vec3::new(0.6, 1.4, 0.68)), Control::Lever);
         best.map(|b| b.1)
     }
@@ -468,6 +507,11 @@ impl Console {
         if let Some(h) = hover {
             if input.mouse_clicked(MouseButton::Left) {
                 match h {
+                    Control::Plate(i) if i == self.browser.sel && self.subfolders(i) == Some(0) => {
+                        // Nothing inside to list: a dull knock, and the tooltip says why.
+                        world.play_sound(&kit.clunk, PlaySound::at(ear));
+                        self.last = "no subfolders";
+                    }
                     Control::Plate(i) if i == self.browser.sel => {
                         let before = self.browser.generation;
                         self.browser.enter();
@@ -483,9 +527,8 @@ impl Console {
                         world.play_sound(&kit.click, PlaySound::at(ear));
                         self.last = "turned";
                     }
-                    Control::Crank | Control::Drum => {
-                        self.turn(world, kit, 1, ear);
-                    }
+                    Control::Crank | Control::Drum { back: false } => self.turn(world, kit, 1, ear),
+                    Control::CrankBack | Control::Drum { back: true } => self.turn(world, kit, -1, ear),
                     Control::Lever => {
                         if self.pull.is_none() {
                             self.pull = Some(0.0);
@@ -495,7 +538,7 @@ impl Console {
                 }
             }
             // The wheel turns the drum while the mouse is over it.
-            if matches!(h, Control::Plate(_) | Control::Drum | Control::Crank) {
+            if matches!(h, Control::Plate(_) | Control::Drum { .. } | Control::Crank | Control::CrankBack) {
                 self.wheel += frame.ui.ctx().input(|i| i.raw_scroll_delta.y);
                 while self.wheel.abs() >= crate::editor::NOTCH {
                     let up = self.wheel > 0.0;
@@ -505,6 +548,10 @@ impl Console {
             }
         } else {
             self.wheel = 0.0;
+        }
+        if let Some(h) = hover {
+            let tip = self.tip(h);
+            show_tip(frame.ui.ctx(), &tip);
         }
         let lever_at = self.world(LEVER);
         if let Some(t) = &mut self.pull {
@@ -540,8 +587,9 @@ impl Console {
         }
         // A small warm light on the part under the mouse.
         let glow_at = hover.map(|h| match h {
-            Control::Plate(_) | Control::Drum => AXLE + Vec3::new(0.0, 0.12, 0.42),
+            Control::Plate(_) | Control::Drum { .. } => AXLE + Vec3::new(0.0, 0.12, 0.42),
             Control::Crank => CRANK + Vec3::new(0.18, 0.1, 0.3),
+            Control::CrankBack => CRANK_BACK + Vec3::new(-0.18, 0.1, 0.3),
             Control::Lever => LEVER + Vec3::new(0.0, 0.35, 0.35),
         });
         match (glow_at, self.hover_lamp) {
@@ -558,6 +606,54 @@ impl Console {
         world.report("console_entries", self.browser.entries.len());
         world.report("console_last", self.last);
         Ok(action)
+    }
+
+    /// How many folders a listed folder holds (counted once, then remembered).
+    fn subfolders(&mut self, i: usize) -> Option<usize> {
+        let Some(Entry::Folder { path, .. }) = self.browser.entries.get(i) else { return None };
+        if let Some(&n) = self.inside.get(path) {
+            return Some(n);
+        }
+        let n = crate::browse::list(Some(path)).iter().filter(|e| matches!(e, Entry::Folder { .. })).count();
+        self.inside.insert(path.clone(), n);
+        Some(n)
+    }
+
+    /// What the part under the mouse does, in a line or two.
+    fn tip(&mut self, h: Control) -> String {
+        let name = |e: Option<&Entry>| match e {
+            Some(Entry::Folder { name, .. }) => name.clone(),
+            _ => String::new(),
+        };
+        let here = self.browser.dir.as_ref().map(|d| d.file_name().map_or_else(|| d.display().to_string(), |n| n.to_string_lossy().into_owned()));
+        let opens = match (self.browser.entries.get(self.browser.sel), &here) {
+            (Some(Entry::Folder { name, .. }), _) => format!("Pull the lever to open \"{name}\""),
+            (Some(Entry::Up), Some(h)) => format!("Pull the lever to open \"{h}\""),
+            _ => "Turn to a folder, then pull the lever".into(),
+        };
+        match h {
+            Control::Plate(i) if i == self.browser.sel => match self.browser.entries.get(i).cloned() {
+                Some(Entry::Up) => "Click: up one level".into(),
+                Some(Entry::Folder { name, .. }) => match self.subfolders(i) {
+                    Some(0) => format!("\"{name}\" has no folders inside.\n{opens}"),
+                    Some(n) => format!("Click: look inside \"{name}\" ({n} folders)\n{opens}"),
+                    None => opens,
+                },
+                Some(Entry::Problem(why)) => why,
+                None => String::new(),
+            },
+            Control::Plate(i) => match self.browser.entries.get(i) {
+                Some(Entry::Up) => "Click: turn to the way up".into(),
+                e => format!("Click: turn to \"{}\"", name(e)),
+            },
+            Control::Drum { back } => format!("Click: turn {}\nThe mouse wheel turns the drum too", if back { "back" } else { "on" }),
+            Control::Crank => "Click: turn on\nThe mouse wheel turns the drum too".into(),
+            Control::CrankBack => "Click: turn back\nThe mouse wheel turns the drum too".into(),
+            Control::Lever => match self.browser.chosen() {
+                Some(p) => format!("Pull: walk through \"{}\"", p.file_name().map_or_else(|| p.display().to_string(), |n| n.to_string_lossy().into_owned())),
+                None => "Turn to a folder first".into(),
+            },
+        }
     }
 
     fn turn(&mut self, world: &mut World, kit: &Kit, steps: i32, ear: Vec3) {
@@ -644,6 +740,25 @@ fn face_mesh(dial: engrave::Dial) -> EngineResult<Mesh> {
     m.set_albedo_rgba(pic.w, pic.h, pic.rgba)?;
     m.set_surface_material(SurfaceMaterial { roughness: 0.25, ..SurfaceMaterial::default() });
     Ok(m)
+}
+
+/// A small brass-edged note beside the mouse.
+fn show_tip(ctx: &engine::egui::Context, text: &str) {
+    use engine::egui;
+    let Some(at) = ctx.input(|i| i.pointer.hover_pos()) else { return };
+    egui::Area::new(egui::Id::new("console tip")).order(egui::Order::Tooltip).fixed_pos(egui::pos2(at.x + 18.0, at.y + 14.0)).interactable(false).show(
+        ctx,
+        |ui| {
+            egui::Frame::new()
+                .fill(egui::Color32::from_rgba_unmultiplied(28, 20, 12, 235))
+                .stroke(egui::Stroke::new(1.5_f32, egui::Color32::from_rgb(196, 152, 72)))
+                .corner_radius(4.0)
+                .inner_margin(egui::Margin::symmetric(10, 6))
+                .show(ui, |ui| {
+                    ui.label(egui::RichText::new(text).size(15.0).color(egui::Color32::from_rgb(240, 224, 190)));
+                });
+        },
+    );
 }
 
 #[cfg(test)]

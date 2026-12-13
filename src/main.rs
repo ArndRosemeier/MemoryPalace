@@ -464,7 +464,7 @@ impl App {
             } else if self.root.is_none() {
                 frame.ui.text_styled(
                     Anchor::Bottom,
-                    "Choose your pictures at the console: turn the drum, click the front plate to look inside a folder, pull the lever to open it",
+                    "Choose your pictures at the console: the cranks (or the mouse wheel) turn the drum both ways, click the front plate to look inside a folder, pull the lever to open it",
                     16.0,
                     rgb(240, 222, 180),
                 );
