@@ -702,18 +702,16 @@ impl Palace {
             machine = f.machine;
         }
         let sconce_count = lamp_specs.len();
-        // A brass picture light over every picture, each with its own warm cone.
+        // A brass picture light over every picture; the real lamps behind
+        // them are capped (picture_lamps).
         let mut light_places = Vec::new();
         for p in &pictures {
             let top = p.center + Vec3::Y * (p.h * 0.5 + plan::FRAME + plan::MAT + 0.02);
             let stretch = (p.w * 0.55 / 0.46).clamp(0.8, 1.7);
             light_places.push(pose(top + p.normal * 0.004, p.normal).with_stretch(Vec3::new(stretch, 1.0, 1.0)));
-            // The cone starts a little out from the hood, so it spreads over
-            // the whole picture rather than burning a spot at its top edge.
-            let at = top + p.normal * 0.32 + Vec3::Y * 0.12;
-            let aim = p.center - Vec3::Y * (p.h * 0.2);
-            lamp_specs.push(Lamp::spot(at, (aim - at).normalize(), 72.0, rgb(255, 206, 150), 1.3, p.h + 1.8));
         }
+        let boxes: Vec<(Vec3, Vec3, f32, f32)> = pictures.iter().map(|p| (p.center, p.normal, p.w, p.h)).collect();
+        lamp_specs.extend(picture_lamps(&boxes));
         if !light_places.is_empty() {
             for part in &self.props.light.parts {
                 let e = world.spawn_instanced(part.clone());
@@ -1421,9 +1419,114 @@ fn timing() -> bool {
     engine::env::flag("PALACE_TIMING", false)
 }
 
+/// Most real picture lamps in one room (Arnd: "why not just limit the
+/// number of lights? We do not need that many. At least not that many real
+/// ones."). A gallery of 160 pictures had 179 lamps, and their light
+/// bouncing off floor and ceiling shimmered.
+pub const MAX_PICTURE_LAMPS: usize = 24;
+
+/// The real lamps for pictures given as (centre, wall normal, width,
+/// height): one warm cone per picture while there are at most
+/// [`MAX_PICTURE_LAMPS`]; otherwise neighbouring pictures on a wall (both
+/// rows) share a wider cone from farther out, as few groups as it takes.
+pub fn picture_lamps(pictures: &[(Vec3, Vec3, f32, f32)]) -> Vec<Lamp> {
+    use engine::glam::Vec2;
+    let color = rgb(255, 206, 150);
+    // One picture: the cone starts a little out from the hood, so it spreads
+    // over the whole picture rather than burning a spot at its top edge.
+    let single = |c: Vec3, n: Vec3, h: f32| -> (Vec3, Vec3) {
+        let top = c + Vec3::Y * (h * 0.5 + plan::FRAME + plan::MAT + 0.02);
+        (top + n * 0.32 + Vec3::Y * 0.12, c - Vec3::Y * (h * 0.2))
+    };
+    let groups = picture_groups(pictures, MAX_PICTURE_LAMPS);
+    let mut out = Vec::new();
+    for g in groups {
+        let (c0, n, _, h0) = pictures[g[0]];
+        if g.len() == 1 {
+            let (at, aim) = single(c0, n, h0);
+            out.push(Lamp::spot(at, (aim - at).normalize(), 72.0, color, 1.3, h0 + 1.8));
+            continue;
+        }
+        let along = Vec3::Y.cross(n).normalize_or_zero();
+        let (mut lo, mut hi) = (Vec2::splat(f32::MAX), Vec2::splat(f32::MIN));
+        for &i in &g {
+            let (c, _, w, h) = pictures[i];
+            let u = c.dot(along);
+            lo = lo.min(Vec2::new(u - w * 0.5, c.y - h * 0.5));
+            hi = hi.max(Vec2::new(u + w * 0.5, c.y + h * 0.5));
+        }
+        let tallest = g.iter().copied().max_by(|&a, &b| pictures[a].3.total_cmp(&pictures[b].3)).unwrap_or(g[0]);
+        let mid = (lo + hi) * 0.5;
+        let half = (hi - lo) * 0.5;
+        // The middle of the group on the wall plane.
+        let c = c0 + along * (mid.x - c0.dot(along)) + Vec3::Y * (mid.y - c0.y);
+        let reach = half.x.max(half.y);
+        let d = (reach / 35f32.to_radians().tan()).clamp(0.6, 6.0);
+        let at = c + n * d + Vec3::Y * (half.y * 0.3);
+        let aim = c - Vec3::Y * (half.y * 0.2);
+        let angle = (2.0_f32 * (reach * 1.15 / d).atan()).to_degrees().clamp(50.0, 120.0);
+        // As bright on the pictures as a cone of their own (lamp light falls
+        // off as 1 / (d^2 + 0.25)).
+        let (ref_at, _) = single(pictures[tallest].0, n, pictures[tallest].3);
+        let near = (ref_at - pictures[tallest].0).length_squared() + 0.25;
+        let far = (at - c).length_squared() + 0.25;
+        // A little under that: a wide cone throws much more light into the
+        // room than a picture-sized one, and the bounce is what shimmered.
+        let intensity = 1.3 * 0.7 * (far / near).min(12.0);
+        out.push(Lamp::spot(at, (aim - at).normalize(), angle, color, intensity, d + reach + 2.0));
+    }
+    out
+}
+
+/// Pictures grouped for shared lamps: per wall, neighbours along it, the
+/// groups no wider than needed to make at most `max` of them.
+fn picture_groups(pictures: &[(Vec3, Vec3, f32, f32)], max: usize) -> Vec<Vec<usize>> {
+    // Walls: same facing, same plane.
+    let mut walls: Vec<(Vec3, f32, Vec<usize>)> = Vec::new();
+    for (i, &(c, n, _, _)) in pictures.iter().enumerate() {
+        let plane = c.dot(n);
+        match walls.iter_mut().find(|(wn, wp, _)| wn.dot(n) > 0.99 && (wp - plane).abs() < 0.2) {
+            Some(w) => w.2.push(i),
+            None => walls.push((n, plane, vec![i])),
+        }
+    }
+    for (n, _, list) in &mut walls {
+        let along = Vec3::Y.cross(*n).normalize_or_zero();
+        list.sort_by(|&a, &b| pictures[a].0.dot(along).total_cmp(&pictures[b].0.dot(along)));
+    }
+    let mut width = 0.0f32;
+    loop {
+        let mut groups = Vec::new();
+        for (n, _, list) in &walls {
+            let along = Vec3::Y.cross(*n).normalize_or_zero();
+            let mut cur: Vec<usize> = Vec::new();
+            let mut left = 0.0;
+            for &i in list {
+                let (c, _, w, _) = pictures[i];
+                let u = c.dot(along);
+                if !cur.is_empty() && u + w * 0.5 - left > width {
+                    groups.push(std::mem::take(&mut cur));
+                }
+                if cur.is_empty() {
+                    left = u - w * 0.5;
+                }
+                cur.push(i);
+            }
+            if !cur.is_empty() {
+                groups.push(cur);
+            }
+        }
+        if groups.len() <= max || width > 200.0 {
+            return groups;
+        }
+        width = if width == 0.0 { 2.0 } else { width * 1.25 };
+    }
+}
+
 #[cfg(test)]
 mod rug_tests {
-    use super::rug_layout;
+    use super::{picture_lamps, rug_layout, MAX_PICTURE_LAMPS};
+    use engine::prelude::Vec3;
 
     #[test]
     fn rugs_keep_their_proportions_and_fill_the_room() {
@@ -1437,5 +1540,21 @@ mod rug_tests {
             }
         }
         assert!(rug_layout(30.0, 4.0, false, 1.8).is_empty());
+    }
+    #[test]
+    fn a_big_room_gets_a_capped_number_of_real_lamps() {
+        // Two rows of 40 pictures on each long wall of a 60 m gallery.
+        let mut pics = Vec::new();
+        for (n, z) in [(Vec3::Z, -8.0f32), (Vec3::NEG_Z, 8.0)] {
+            for row in [1.6f32, 3.4] {
+                for k in 0..40 {
+                    pics.push((Vec3::new(-29.0 + k as f32 * 1.5, row, z), n, 1.1, 1.4));
+                }
+            }
+        }
+        let lamps = picture_lamps(&pics);
+        assert!(lamps.len() <= MAX_PICTURE_LAMPS && lamps.len() >= MAX_PICTURE_LAMPS / 2, "{} lamps", lamps.len());
+        // A small room keeps a lamp per picture.
+        assert_eq!(picture_lamps(&pics[..12]).len(), 12);
     }
 }
