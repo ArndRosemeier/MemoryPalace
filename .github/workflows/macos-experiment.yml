@@ -1,0 +1,66 @@
+name: macos-experiment
+
+# A one-off check for the macOS port assessment: does the palace build on
+# Apple Silicon, what does Metal offer, and does it draw? Runs only on this
+# branch, never on main.
+on:
+  push:
+    branches: [claude/project-thread-npfiqw]
+  workflow_dispatch:
+
+jobs:
+  mac:
+    runs-on: macos-14
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with: { path: memorypalace }
+      - uses: actions/checkout@v4
+        with: { repository: ArndRosemeier/Engine, path: Engine }
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with: { workspaces: "memorypalace -> target" }
+      - name: Metal adapter
+        run: cargo run --release --manifest-path memorypalace/tools/macos_probe/Cargo.toml
+      - name: Build the palace (release)
+        run: cargo build --release --manifest-path memorypalace/Cargo.toml 2>&1 | tail -40
+      - name: Build an Engine example (starter)
+        working-directory: Engine
+        run: cargo build --release -p starter 2>&1 | tail -20
+      - name: Run the Engine starter on Metal
+        working-directory: Engine
+        continue-on-error: true
+        run: python3 tools/verify.py starter --frames 120 || (cat target/verify/starter/report.json; exit 1)
+      - name: Test media
+        run: |
+          python3 -m pip install --quiet --break-system-packages pillow
+          python3 - <<'PY'
+          import os, random
+          from PIL import Image, ImageDraw
+          random.seed(1)
+          for d in ["2023/Summer", "2024/Winter", "Misc"]:
+              os.makedirs(f"media/{d}", exist_ok=True)
+              for i in range(12):
+                  w, h = random.choice([(1600, 1200), (1200, 1600), (2000, 1000)])
+                  im = Image.new("RGB", (w, h), tuple(random.randrange(256) for _ in range(3)))
+                  dr = ImageDraw.Draw(im)
+                  for _ in range(20):
+                      x, y = random.randrange(w), random.randrange(h)
+                      dr.ellipse([x, y, x + 300, y + 300], fill=tuple(random.randrange(256) for _ in range(3)))
+                  im.save(f"media/{d}/img{i:02}.jpg", quality=85)
+          PY
+      - name: Run the palace on Metal
+        continue-on-error: true
+        env: { PALACE_BLANK: "1", ENGINE_DIR: "${{ github.workspace }}/Engine", FRAMES: "240" }
+        run: bash memorypalace/tools/shoot_views.sh "$PWD/media" "$PWD/cache" "$PWD/shots" hall gallery closeup; for f in shots/*.log; do echo "== $f"; tail -25 "$f"; done
+      - name: Reports
+        if: always()
+        run: |
+          mkdir -p out; cp -r shots out/ 2>/dev/null || true
+          cp Engine/target/verify/starter/report.json out/starter-report.json 2>/dev/null || true
+          cp Engine/target/verify/starter/screenshot.png out/starter.png 2>/dev/null || true
+          cp memorypalace/target/verify/memory_palace/report.json out/palace-report.json 2>/dev/null || true
+          cat out/*report.json 2>/dev/null | head -150
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: macos-shots, path: out }

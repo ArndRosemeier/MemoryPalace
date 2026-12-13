@@ -1,0 +1,11 @@
+[package]
+name = "macos_probe"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[workspace]
+
+[dependencies]
+wgpu = "25.0.2"
+pollster = "0.4"
