@@ -1,10 +1,15 @@
 //! Memory palace: point it at a media folder and walk through it.
 //!
+//! It opens the folder chosen last (`settings.rs`), or an empty entrance
+//! hall whose console (`console.rs`) chooses one; there is no dialog.
+//!
 //! The first visit to a folder shows a slow walk down an endless gallery
 //! while the folder is read; later visits open at once from the index
 //! (`index.rs`) and look for changes in the background.
 
+mod browse;
 mod build;
+mod console;
 mod corridor;
 mod edit;
 mod editor;
@@ -17,6 +22,8 @@ mod loader;
 mod palace;
 mod plan;
 mod walker;
+mod engrave;
+mod settings;
 
 use corridor::Corridor;
 use engine::egui;
@@ -78,8 +85,15 @@ struct Fade {
 }
 
 struct App {
-    root: PathBuf,
+    /// The library open now (`None`: none chosen yet, an empty hall).
+    root: Option<PathBuf>,
     cache: PathBuf,
+    /// The console in the entrance hall, and its meshes.
+    console: Option<console::Console>,
+    kit: console::Kit,
+    /// A folder the console asked to open, waiting for the fade to black.
+    opening: Option<PathBuf>,
+    settings: settings::Settings,
     stage: Option<Stage>,
     fade: Option<Fade>,
     /// Shown on screen when something went wrong that the visitor should know.
@@ -125,17 +139,24 @@ fn view_from_env() -> EngineResult<Option<View>> {
 }
 
 fn main() -> EngineResult<()> {
-    let root = media_root()?;
-    let cache = index::cache_dir(&root);
-    std::fs::create_dir_all(&cache).map_err(|e| EngineError::InvalidValue(format!("cannot make the cache folder {}: {e}", cache.display())))?;
+    let (settings, settings_problem) = match settings::Settings::load_from(&settings::Settings::path()) {
+        Ok(s) => (s, None),
+        Err(e) => (settings::Settings::default(), Some(e)),
+    };
+    let (root, root_problem) = media_root(&settings)?;
+    let cache = cache_for(root.as_deref())?;
     engine::texgen::prepare_in_background(&build::layers());
     let demo = std::env::var("PALACE_DEMO").is_ok_and(|v| v == "1");
     let mut app = App {
         root,
         cache,
+        console: None,
+        kit: console::Kit::load()?,
+        opening: None,
+        settings,
         stage: None,
         fade: None,
-        notice: None,
+        notice: settings_problem.or(root_problem),
         demo,
         pending_first: None,
         props: std::rc::Rc::new(palace::Props::load()?),
@@ -151,20 +172,33 @@ fn main() -> EngineResult<()> {
     Engine::run_with_settings("Memory palace", settings, move |world, frame| app.frame(world, frame))
 }
 
-/// The folder to open: the first argument, `PALACE_MEDIA`, or a folder picker.
-fn media_root() -> EngineResult<PathBuf> {
-    let chosen = std::env::args_os()
-        .nth(1)
-        .map(PathBuf::from)
-        .or_else(|| std::env::var_os("PALACE_MEDIA").map(PathBuf::from))
-        .or_else(|| rfd::FileDialog::new().set_title("Choose a folder of photos and videos").pick_folder());
-    let Some(root) = chosen else {
-        return Err(EngineError::InvalidValue("no media folder chosen".into()));
-    };
-    if !root.is_dir() {
-        return Err(EngineError::InvalidValue(format!("{} is not a folder", root.display())));
+/// The folder to open: the first argument, `PALACE_MEDIA`, or the one
+/// opened last. None is fine: the console in the hall chooses one. A
+/// remembered folder that is gone opens nothing and says so; a folder named
+/// on the command line that is not there is an error.
+fn media_root(settings: &settings::Settings) -> EngineResult<(Option<PathBuf>, Option<String>)> {
+    let named = std::env::args_os().nth(1).map(PathBuf::from).or_else(|| std::env::var_os("PALACE_MEDIA").map(PathBuf::from));
+    if let Some(root) = named {
+        if !root.is_dir() {
+            return Err(EngineError::InvalidValue(format!("{} is not a folder", root.display())));
+        }
+        return Ok((Some(root), None));
     }
-    Ok(root)
+    match &settings.folder {
+        Some(f) if f.is_dir() => Ok((Some(f.clone()), None)),
+        Some(f) => Ok((None, Some(format!("The folder opened last, {}, is not there any more: choose one at the console", f.display())))),
+        None => Ok((None, None)),
+    }
+}
+
+/// The app's cache folder for a library (or for the empty hall).
+fn cache_for(root: Option<&std::path::Path>) -> EngineResult<PathBuf> {
+    let cache = match root {
+        Some(r) => index::cache_dir(r),
+        None => index::cache_base().join("no-library"),
+    };
+    std::fs::create_dir_all(&cache).map_err(|e| EngineError::InvalidValue(format!("cannot make the cache folder {}: {e}", cache.display())))?;
+    Ok(cache)
 }
 
 impl App {
@@ -181,10 +215,7 @@ impl App {
         let mut stage = self.stage.take().expect("stage");
         let next = match &mut stage {
             Stage::Loading { corridor, loader, scan, started } => self.loading(world, frame, corridor, loader, scan, *started)?,
-            Stage::Walking { palace, walker, rescan, pending, demo } => {
-                self.walking(world, frame, palace, walker, rescan, pending, demo)?;
-                None
-            }
+            Stage::Walking { palace, walker, rescan, pending, demo } => self.walking(world, frame, palace, walker, rescan, pending, demo)?,
         };
         self.stage = Some(match next {
             Some(n) => n,
@@ -200,30 +231,72 @@ impl App {
     /// Open from the index when this folder is known, else start the
     /// first-visit scan behind the corridor.
     fn open(&mut self, world: &mut World) -> EngineResult<Stage> {
+        let Some(root) = self.root.clone() else {
+            let empty = Library { root: PathBuf::new(), media: Vec::new(), unreadable: Vec::new() };
+            return self.enter_palace(world, empty, None);
+        };
         let index = Index::open(&self.db()).map_err(EngineError::InvalidValue)?;
-        let known = Library::from_index(&self.root, &index).map_err(EngineError::InvalidValue)?;
+        let known = Library::from_index(&root, &index).map_err(EngineError::InvalidValue)?;
         drop(index);
         match known {
             Some(lib) => {
-                let rescan = Some(Scan::start(self.root.clone(), self.db())?);
+                let rescan = Some(Scan::start(root, self.db())?);
                 self.enter_palace(world, lib, rescan)
             }
             None => Ok(Stage::Loading {
                 corridor: Corridor::new(),
                 loader: Loader::new(self.cache.clone()),
-                scan: Scan::start(self.root.clone(), self.db())?,
+                scan: Scan::start(root, self.db())?,
                 started: 0.0,
             }),
         }
     }
 
+    /// Open another folder (from the console), at full black: take down
+    /// the palace and console, remember the folder, and open it.
+    fn switch_to(&mut self, world: &mut World, palace: &mut Palace, folder: PathBuf) -> EngineResult<Stage> {
+        palace.clear(world);
+        if let Some(mut c) = self.console.take() {
+            c.clear(world);
+        }
+        self.cache = cache_for(Some(&folder))?;
+        self.root = Some(folder.clone());
+        self.notice = None;
+        self.settings.folder = Some(folder);
+        if let Err(e) = self.settings.save_to(&settings::Settings::path()) {
+            self.notice = Some(format!("The folder could not be remembered for next time: {e}"));
+        }
+        self.title = hud::TitleCard::default();
+        self.open(world)
+    }
+
+    /// Build (or rebuild) the console in a palace's entrance hall.
+    fn raise_console(&mut self, world: &mut World, palace: &Palace) -> EngineResult<()> {
+        if let Some(mut c) = self.console.take() {
+            c.clear(world);
+        }
+        self.console = Some(console::Console::raise(world, &self.kit, palace, self.root.as_deref())?);
+        Ok(())
+    }
+
+    fn start_pose(&self, palace: &Palace) -> Walker {
+        match &self.console {
+            Some(c) => {
+                let (feet, yaw) = c.stand();
+                Walker::new(feet, yaw)
+            }
+            None => start_pose(palace),
+        }
+    }
+
     fn enter_palace(&mut self, world: &mut World, lib: Library, rescan: Option<Scan>) -> EngineResult<Stage> {
-        if lib.media.is_empty() {
-            self.notice = Some(format!("No photos or videos found in {}", self.root.display()));
+        if let (true, Some(root)) = (lib.media.is_empty(), &self.root) {
+            self.notice = Some(format!("No photos or videos found in {}", root.display()));
         }
         let mut palace = Box::new(Palace::new(lib, self.cache.clone(), self.props.clone()));
         palace.ensure_around(world, Tree::ROOT)?;
-        let walker = start_pose(&palace);
+        self.raise_console(world, &palace)?;
+        let walker = self.start_pose(&palace);
         let demo = self.demo.then(Demo::default);
         Ok(Stage::Walking { palace, walker, rescan, pending: None, demo })
     }
@@ -240,7 +313,7 @@ impl App {
         let found: Vec<Media> = scan.found.lock().expect("found lock").clone();
         // PALACE_BLANK=1: plain panels only (see Palace::update_pictures).
         let hang: &[Media] = if engine::env::flag("PALACE_BLANK", false) { &[] } else { &found };
-        corridor.update(world, frame.dt, hang, &self.root, loader)?;
+        corridor.update(world, frame.dt, hang, self.root.as_deref().unwrap_or(std::path::Path::new("")), loader)?;
         if self.demo {
             loader.wait_idle();
         }
@@ -248,13 +321,15 @@ impl App {
         world.look_first_person(eye, yaw, pitch);
         let read = scan.progress.load(Ordering::Relaxed);
         frame.ui.text_styled(Anchor::Bottom, format!("Reading your library: {read} files, {} pictures so far", found.len()), 18.0, rgb(240, 226, 200));
-        frame.ui.text_styled(Anchor::Bottom, self.root.display().to_string(), 14.0, rgb(170, 160, 150));
+        if let Some(root) = &self.root {
+            frame.ui.text_styled(Anchor::Bottom, root.display().to_string(), 14.0, rgb(170, 160, 150));
+        }
         world.report("loading_files_read", read);
         // The demo stays in the corridor long enough to be seen.
         let min_time = if self.demo { 6.0 } else { 0.0 };
         if self.fade.is_none() && frame.time - started >= min_time {
             if let Some(result) = scan.take() {
-                let lib = result.map_err(|e| EngineError::InvalidValue(format!("cannot read {}: {e}", self.root.display())))?;
+                let lib = result.map_err(|e| EngineError::InvalidValue(format!("cannot read the folder: {e}")))?;
                 self.fade = Some(Fade { t: 0.0, swapped: false });
                 self.pending_first = Some(lib);
             }
@@ -281,17 +356,21 @@ impl App {
         rescan: &mut Option<Scan>,
         pending: &mut Option<Library>,
         demo: &mut Option<Demo>,
-    ) -> EngineResult<()> {
+    ) -> EngineResult<Option<Stage>> {
         if let Some(f) = &mut self.fade {
             f.t += frame.dt;
             if !f.swapped && f.t >= FADE {
                 f.swapped = true;
+                if let Some(folder) = self.opening.take() {
+                    return self.switch_to(world, palace, folder).map(Some);
+                }
                 if let Some(lib) = pending.take() {
                     // A changed library: rebuild from the entrance hall.
                     palace.clear(world);
                     *palace = Palace::new(lib, self.cache.clone(), self.props.clone());
                     palace.ensure_around(world, Tree::ROOT)?;
-                    *walker = start_pose(palace);
+                    self.raise_console(world, palace)?;
+                    *walker = self.start_pose(palace);
                 }
             }
         }
@@ -302,7 +381,7 @@ impl App {
                 match result {
                     Ok(lib) if !lib.same_as(&palace.lib) => *pending = Some(lib),
                     Ok(_) => {}
-                    Err(e) => self.notice = Some(format!("Could not look for changes in {}: {e}", self.root.display())),
+                    Err(e) => self.notice = Some(format!("Could not look for changes: {e}")),
                 }
             }
         }
@@ -315,12 +394,17 @@ impl App {
             if !self.view_set {
                 self.view_set = true;
                 stage_view(world, frame, palace, walker, &mut self.editor, v)?;
+                if v == View::Hall {
+                    *walker = self.start_pose(palace);
+                    walker.turn(0.0, -18.0);
+                }
             }
             walker.walk(Vec3::ZERO, 0.0, frame.dt, &[]);
         } else {
+            let desk = if palace.current == Tree::ROOT { self.console.as_ref().map(|c| c.walls()).unwrap_or_default() } else { Vec::new() };
             match demo {
-                Some(d) => d.drive(world, frame, palace, walker, &mut self.editor)?,
-                None => drive(world, frame, palace, walker, self.editor.on),
+                Some(d) => d.drive(world, frame, palace, walker, &mut self.editor, self.console.as_mut())?,
+                None => drive(world, frame, palace, walker, self.editor.on, &desk),
             }
         }
         // Through a door: the portal moves the eye to the room beyond.
@@ -341,6 +425,17 @@ impl App {
         let focal_px = frame.height as f32 * 0.5 / (FOV.to_radians() * 0.5).tan();
         palace.update_pictures(world, eye, focal_px, demo.is_some() || self.view.is_some())?;
         self.editor.frame(world, frame, palace, walker.feet, eye)?;
+        // The console works only in the entrance hall, and not while shaping it.
+        if let Some(c) = self.console.as_mut() {
+            let free = palace.current == Tree::ROOT && !self.editor.on && !walker.focused() && self.fade.is_none();
+            let readings = console::Readings { pictures: palace.lib.media.len(), working: rescan.is_some() || pending.is_some() };
+            if let Some(console::Action::Open(folder)) = c.frame(world, frame, &self.kit, &readings, free)? {
+                if self.fade.is_none() {
+                    self.opening = Some(folder);
+                    self.fade = Some(Fade { t: 0.0, swapped: false });
+                }
+            }
+        }
         if let Some(n) = &palace.notice {
             frame.ui.text_styled(Anchor::Top, n, 15.0, rgb(255, 190, 170));
         }
@@ -371,6 +466,8 @@ impl App {
         if !self.editor.on {
             if walker.focused() {
                 frame.ui.text_styled(Anchor::Bottom, "Click or move to step back", 16.0, rgb(232, 222, 205));
+            } else if self.root.is_none() {
+                frame.ui.text_styled(Anchor::Bottom, "Choose your pictures at the console: turn the drum, click the front plate to look inside a folder, pull the lever to open it", 16.0, rgb(240, 222, 180));
             } else {
                 self.hints.draw(frame, "WASD walk, Shift faster, right mouse look, click a picture to look closely, Tab to shape this room");
             }
@@ -393,7 +490,7 @@ impl App {
         }
         world.check("eye is finite", eye.is_finite());
         world.check("visitor is inside a room", palace.room_at(walker.feet).is_some());
-        Ok(())
+        Ok(None)
     }
 
     fn draw_fade(&mut self, frame: &Frame) {
@@ -505,7 +602,7 @@ fn stage_view(world: &mut World, frame: &Frame, palace: &mut Palace, walker: &mu
 }
 
 /// The visitor's own input.
-fn drive(world: &World, frame: &Frame, palace: &Palace, walker: &mut Walker, editing: bool) {
+fn drive(world: &World, frame: &Frame, palace: &Palace, walker: &mut Walker, editing: bool, desk: &[(Vec2, Vec2)]) {
     let input = &frame.input;
     let wish = input.move_dir_xz(walker.yaw);
     if walker.focused() {
@@ -521,7 +618,9 @@ fn drive(world: &World, frame: &Frame, palace: &Palace, walker: &mut Walker, edi
     }
     walker.turn(-input.yaw_sign() * 70.0 * frame.dt, 0.0);
     let speed = if input.down(Key::Shift) { BRISK } else { WALK };
-    walker.walk(wish, speed, frame.dt, &palace.walls());
+    let mut walls = palace.walls();
+    walls.extend_from_slice(desk);
+    walker.walk(wish, speed, frame.dt, &walls);
     // While shaping the room a click selects (editor.rs) instead.
     if input.mouse_clicked(MouseButton::Left) && !editing {
         let (origin, dir) = world.cursor_ray(frame);
@@ -543,6 +642,8 @@ struct Demo {
     from: usize,
     /// Edit steps done so far, and what they need to remember.
     step: u32,
+    /// The name drum's facing entry before the demo turned it.
+    sel0: usize,
     wall: Option<edit::Part>,
     area0: f32,
     corners0: usize,
@@ -554,13 +655,39 @@ fn floor_area(s: &edit::Shape) -> f32 {
 }
 
 impl Demo {
-    fn drive(&mut self, world: &mut World, frame: &Frame, palace: &mut Palace, walker: &mut Walker, editor: &mut editor::Editor) -> EngineResult<()> {
+    fn drive(
+        &mut self,
+        world: &mut World,
+        frame: &Frame,
+        palace: &mut Palace,
+        walker: &mut Walker,
+        editor: &mut editor::Editor,
+        mut console: Option<&mut console::Console>,
+    ) -> EngineResult<()> {
         self.t += frame.dt;
         world.report("demo_phase", self.phase);
         let room = &palace.rooms[&palace.current];
+        let desk = match (&console, palace.current == Tree::ROOT) {
+            (Some(c), true) => Some(c.walls()),
+            _ => None,
+        };
         match self.phase {
             0 => {
                 walker.walk(Vec3::ZERO, 0.0, frame.dt, &palace.walls());
+                // Turn the name drum a plate on; the lever is left alone (it
+                // would open another folder).
+                if let Some(c) = console.as_deref_mut() {
+                    if self.t > 0.5 && self.step == 0 {
+                        self.step = 1;
+                        self.sel0 = c.browser.sel;
+                        let n = c.browser.entries.len();
+                        c.face_entry(if self.sel0 + 1 < n { self.sel0 + 1 } else { self.sel0.saturating_sub(1) });
+                    }
+                    if self.t > 1.9 && self.step == 1 {
+                        self.step = 0;
+                        world.check("the name drum turns", c.browser.entries.len() < 2 || c.browser.sel != self.sel0);
+                    }
+                }
                 if self.t > 2.0 {
                     self.phase = 1;
                     self.from = palace.current;
@@ -572,10 +699,18 @@ impl Demo {
                     self.phase = 2;
                     return Ok(());
                 };
-                let goal = d.at - d.normal * 1.5;
-                steer(walker, goal, frame.dt, palace);
+                let mut goal = d.at - d.normal * 1.5;
+                if let Some(w) = &desk {
+                    goal = detour(walker.feet, goal, w);
+                }
+                steer(walker, goal, frame.dt, palace, desk.as_deref().unwrap_or(&[]));
                 if palace.current != self.from {
-                    self.phase = 2;
+                    // On through the next door until a room has pictures
+                    // (the entrance hall opens into the wings' halls).
+                    self.from = palace.current;
+                    if !palace.node(palace.current).items.is_empty() {
+                        self.phase = 2;
+                    }
                     self.t = 0.0;
                 }
             }
@@ -585,7 +720,7 @@ impl Demo {
                     return Ok(());
                 };
                 let goal = p.center + p.normal * 3.0;
-                steer(walker, Vec3::new(goal.x, 0.0, goal.z), frame.dt, palace);
+                steer(walker, Vec3::new(goal.x, 0.0, goal.z), frame.dt, palace, &[]);
                 let flat = Vec2::new(walker.feet.x - goal.x, walker.feet.z - goal.z);
                 if flat.length() < 0.3 || self.t > 25.0 {
                     walker.look_at(p.center, p.normal, p.h, p.w, FOV, frame.aspect);
@@ -707,11 +842,37 @@ fn refused(world: &mut World, what: &str, r: Result<(), String>) {
 }
 
 /// Turn towards a point on the floor and walk to it, slowly.
-fn steer(walker: &mut Walker, goal: Vec3, dt: f32, palace: &Palace) {
+fn steer(walker: &mut Walker, goal: Vec3, dt: f32, palace: &Palace, extra: &[(Vec2, Vec2)]) {
     let to = Vec3::new(goal.x - walker.feet.x, 0.0, goal.z - walker.feet.z);
     let want = palace::yaw_of(to);
     let diff = (want - walker.yaw + 540.0).rem_euclid(360.0) - 180.0;
     walker.turn(diff.clamp(-60.0 * dt, 60.0 * dt), -walker.pitch * dt);
     let wish = if diff.abs() < 30.0 { to.normalize_or_zero() * (to.length() / 1.0).min(1.0) } else { Vec3::ZERO };
-    walker.walk(wish, WALK, dt, &palace.walls());
+    let mut walls = palace.walls();
+    walls.extend_from_slice(extra);
+    walker.walk(wish, WALK, dt, &walls);
+}
+
+/// The next point to walk to on the way to `goal` round a box given by its
+/// four walls: the nearer of its corners on the way, pushed out a little,
+/// while the straight line crosses it.
+fn detour(feet: Vec3, goal: Vec3, walls: &[(Vec2, Vec2)]) -> Vec3 {
+    let (a, b) = (Vec2::new(feet.x, feet.z), Vec2::new(goal.x, goal.z));
+    let crosses = walls.iter().any(|&(p, q)| segments_cross(a, b, p, q));
+    if !crosses {
+        return goal;
+    }
+    let centre = walls.iter().map(|w| w.0).sum::<Vec2>() / walls.len() as f32;
+    let corner = walls
+        .iter()
+        .map(|w| w.0 + (w.0 - centre).normalize_or_zero() * 0.8)
+        .filter(|c| !walls.iter().any(|&(p, q)| segments_cross(a, *c, p, q)))
+        .min_by(|x, y| (x.distance(a) + x.distance(b)).total_cmp(&(y.distance(a) + y.distance(b))));
+    corner.map_or(goal, |c| Vec3::new(c.x, 0.0, c.y))
+}
+
+fn segments_cross(a: Vec2, b: Vec2, p: Vec2, q: Vec2) -> bool {
+    let d = |u: Vec2, v: Vec2, w: Vec2| (v - u).perp_dot(w - u);
+    let (d1, d2, d3, d4) = (d(p, q, a), d(p, q, b), d(a, b, p), d(a, b, q));
+    d1 * d2 < 0.0 && d3 * d4 < 0.0
 }

@@ -23,7 +23,7 @@ pub enum Known {
     Unreadable(String),
 }
 
-const SCHEMA_VERSION: i64 = 2;
+const SCHEMA_VERSION: i64 = 3;
 
 impl Index {
     pub fn open(path: &Path) -> Result<Index, String> {
@@ -41,7 +41,14 @@ impl Index {
 
     fn with(db: Connection) -> Result<Index, String> {
         let version: i64 = db.pragma_query_value(None, "user_version", |r| r.get(0)).map_err(|e| e.to_string())?;
-        if version != SCHEMA_VERSION {
+        if version == 2 {
+            // Version 3 adds where a picture was taken. Rows of version 2
+            // stay (the palace opens from them at once) and are read again
+            // by the next background scan (`geo = 0`).
+            db.execute_batch("ALTER TABLE files ADD COLUMN lat REAL; ALTER TABLE files ADD COLUMN lon REAL; ALTER TABLE files ADD COLUMN geo INTEGER NOT NULL DEFAULT 0;")
+                .map_err(|e| e.to_string())?;
+            db.pragma_update(None, "user_version", SCHEMA_VERSION).map_err(|e| e.to_string())?;
+        } else if version != SCHEMA_VERSION {
             db.execute_batch(
                 "DROP TABLE IF EXISTS files;
                  CREATE TABLE files (
@@ -53,7 +60,10 @@ impl Index {
                     height INTEGER NOT NULL,
                     time INTEGER NOT NULL,
                     live TEXT,
-                    error TEXT
+                    error TEXT,
+                    lat REAL,
+                    lon REAL,
+                    geo INTEGER NOT NULL DEFAULT 0
                  );",
             )
             .map_err(|e| e.to_string())?;
@@ -70,7 +80,7 @@ impl Index {
     pub fn get(&self, rel: &Path, size: u64, mtime: i64) -> Result<Option<Known>, String> {
         let mut st = self
             .db
-            .prepare_cached("SELECT kind, width, height, time, live, error FROM files WHERE rel = ?1 AND size = ?2 AND mtime = ?3")
+            .prepare_cached("SELECT kind, width, height, time, live, error, lat, lon FROM files WHERE rel = ?1 AND size = ?2 AND mtime = ?3 AND (geo = 1 OR error IS NOT NULL)")
             .map_err(|e| e.to_string())?;
         let mut rows = st.query(params![key(rel), size as i64, mtime]).map_err(|e| e.to_string())?;
         let Some(row) = rows.next().map_err(|e| e.to_string())? else { return Ok(None) };
@@ -80,12 +90,12 @@ impl Index {
     /// Every row, in path order: the palace opens from this without
     /// touching the folder.
     pub fn all(&self) -> Result<Vec<(PathBuf, Known)>, String> {
-        let mut st = self.db.prepare("SELECT kind, width, height, time, live, error, rel, size FROM files ORDER BY rel").map_err(|e| e.to_string())?;
+        let mut st = self.db.prepare("SELECT kind, width, height, time, live, error, lat, lon, rel, size FROM files ORDER BY rel").map_err(|e| e.to_string())?;
         let mut rows = st.query([]).map_err(|e| e.to_string())?;
         let mut out = Vec::new();
         while let Some(row) = rows.next().map_err(|e| e.to_string())? {
-            let rel: String = row.get(6).map_err(|e| e.to_string())?;
-            let size: i64 = row.get(7).map_err(|e| e.to_string())?;
+            let rel: String = row.get(8).map_err(|e| e.to_string())?;
+            let size: i64 = row.get(9).map_err(|e| e.to_string())?;
             let rel = PathBuf::from(rel);
             let known = read_row(row, &rel, size as u64)?;
             out.push((rel, known));
@@ -104,10 +114,11 @@ impl Index {
             Kind::Video => "video",
         };
         self.db
-            .prepare_cached("INSERT OR REPLACE INTO files VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, NULL)")
+            .prepare_cached("INSERT OR REPLACE INTO files VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, NULL, ?9, ?10, 1)")
             .and_then(|mut st| {
                 let live = m.live.as_deref().map(key);
-                st.execute(params![key(&m.rel), m.bytes as i64, mtime, kind, m.width as i64, m.height as i64, m.time, live])
+                let (lat, lon) = (m.gps.map(|g| g.0), m.gps.map(|g| g.1));
+                st.execute(params![key(&m.rel), m.bytes as i64, mtime, kind, m.width as i64, m.height as i64, m.time, live, lat, lon])
             })
             .map(|_| ())
             .map_err(|e| e.to_string())
@@ -115,7 +126,7 @@ impl Index {
 
     pub fn put_unreadable(&self, rel: &Path, size: u64, mtime: i64, error: &str) -> Result<(), String> {
         self.db
-            .prepare_cached("INSERT OR REPLACE INTO files VALUES (?1, ?2, ?3, 'photo', 0, 0, 0, NULL, ?4)")
+            .prepare_cached("INSERT OR REPLACE INTO files VALUES (?1, ?2, ?3, 'photo', 0, 0, 0, NULL, ?4, NULL, NULL, 1)")
             .and_then(|mut st| st.execute(params![key(rel), size as i64, mtime, error]))
             .map(|_| ())
             .map_err(|e| e.to_string())
@@ -176,7 +187,10 @@ fn read_row(row: &rusqlite::Row, rel: &Path, size: u64) -> Result<Known, String>
         other => return Err(format!("index has an unknown kind {other:?} for {}", rel.display())),
     };
     let live: Option<String> = row.get(4).map_err(|e| e.to_string())?;
+    let lat: Option<f64> = row.get(6).map_err(|e| e.to_string())?;
+    let lon: Option<f64> = row.get(7).map_err(|e| e.to_string())?;
     Ok(Known::Media(Media {
+        gps: lat.zip(lon),
         rel: rel.to_path_buf(),
         kind,
         width: row.get::<_, i64>(1).map_err(|e| e.to_string())? as u32,
@@ -195,14 +209,18 @@ pub fn key(rel: &Path) -> String {
 
 /// The app's cache folder for one library: index and thumbnails.
 pub fn cache_dir(root: &Path) -> PathBuf {
-    let base = std::env::var_os("PALACE_CACHE")
+    let canon = root.canonicalize().unwrap_or_else(|_| root.to_path_buf());
+    cache_base().join(format!("{:016x}", fnv(key(&canon).as_bytes())))
+}
+
+/// The app's own folder: one cache folder per library, and the settings.
+pub fn cache_base() -> PathBuf {
+    std::env::var_os("PALACE_CACHE")
         .map(PathBuf::from)
         .or_else(|| std::env::var_os("LOCALAPPDATA").map(|p| PathBuf::from(p).join("MemoryPalace")))
         .or_else(|| std::env::var_os("XDG_CACHE_HOME").map(|p| PathBuf::from(p).join("memory-palace")))
         .or_else(|| std::env::var_os("HOME").map(|p| PathBuf::from(p).join(".cache").join("memory-palace")))
-        .unwrap_or_else(|| PathBuf::from("cache"));
-    let canon = root.canonicalize().unwrap_or_else(|_| root.to_path_buf());
-    base.join(format!("{:016x}", fnv(key(&canon).as_bytes())))
+        .unwrap_or_else(|| PathBuf::from("cache"))
 }
 
 /// FNV-1a, for stable cache names (not for security).
@@ -233,7 +251,7 @@ mod tests {
     #[test]
     fn rows_are_trusted_only_while_the_file_is_unchanged() {
         let ix = Index::in_memory().unwrap();
-        let m = Media { rel: PathBuf::from("2024-05/IMG_1.HEIC"), kind: Kind::Heic, width: 4032, height: 3024, time: 1_700_000_000, bytes: 1234, live: None };
+        let m = Media { rel: PathBuf::from("2024-05/IMG_1.HEIC"), kind: Kind::Heic, width: 4032, height: 3024, time: 1_700_000_000, bytes: 1234, live: None, gps: Some((38.7, -9.14)) };
         ix.put(&m, 99).unwrap();
         assert!(matches!(ix.get(&m.rel, 1234, 99).unwrap(), Some(Known::Media(k)) if k.width == 4032 && k.kind == Kind::Heic));
         assert!(ix.get(&m.rel, 1234, 100).unwrap().is_none());

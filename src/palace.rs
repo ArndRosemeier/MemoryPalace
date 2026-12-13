@@ -226,13 +226,16 @@ impl Palace {
         unreachable!("no free cell within 20 rings (at most 12 rooms exist at once)")
     }
 
-    /// A room's key in the database: the names from the entrance hall down,
-    /// so a shape stays with its room across rescans.
+    /// A room's key in the database: the names from the entrance hall down
+    /// (leaving out halls that are not `keyed`), so a shape stays with its
+    /// room across rescans.
     pub fn room_key(&self, node: usize) -> String {
         let mut names = Vec::new();
         let mut at = Some(node);
         while let Some(n) = at {
-            names.push(self.tree.nodes[n].name.clone());
+            if n == node || self.tree.nodes[n].keyed {
+                names.push(self.tree.nodes[n].name.clone());
+            }
             at = self.tree.nodes[n].parent;
         }
         names.reverse();

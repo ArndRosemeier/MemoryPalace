@@ -49,6 +49,9 @@ pub struct Media {
     pub bytes: u64,
     /// The video half of an Apple Live Photo (same name, `.mov`), if any.
     pub live: Option<PathBuf>,
+    /// Where it was taken (latitude, longitude in degrees) from the EXIF
+    /// GPS tags, if the camera wrote them.
+    pub gps: Option<(f64, f64)>,
 }
 
 impl Media {
@@ -97,7 +100,9 @@ impl Library {
         if !root.is_dir() {
             return Err(format!("media folder {} does not exist or is not a folder", root.display()));
         }
-        let mut files: Vec<(PathBuf, Kind, u64, i64)> = Vec::new();
+        // (path, kind, size, modified, born): born is when the file says it was
+        // made, the time a picture without a capture date sorts by.
+        let mut files: Vec<(PathBuf, Kind, u64, i64, i64)> = Vec::new();
         for entry in walkdir::WalkDir::new(root).sort_by_file_name() {
             let entry = entry.map_err(|e| format!("cannot read {}: {e}", root.display()))?;
             if !entry.file_type().is_file() {
@@ -105,18 +110,18 @@ impl Library {
             }
             let Some(kind) = Kind::of(entry.path()) else { continue };
             let meta = entry.metadata().map_err(|e| format!("cannot read {}: {e}", entry.path().display()))?;
-            files.push((entry.path().to_path_buf(), kind, meta.len(), mtime_of(&meta)));
+            files.push((entry.path().to_path_buf(), kind, meta.len(), mtime_of(&meta), born_of(&meta)));
         }
         // Live Photos: a video with the same stem as a photo in the same
         // folder belongs to that photo.
         let mut stems = std::collections::HashMap::new();
-        for (i, (p, k, _, _)) in files.iter().enumerate() {
+        for (i, (p, k, _, _, _)) in files.iter().enumerate() {
             if *k != Kind::Video {
                 stems.insert(p.with_extension(""), i);
             }
         }
         let mut live_of: Vec<Option<PathBuf>> = vec![None; files.len()];
-        for (p, k, _, _) in &files {
+        for (p, k, _, _, _) in &files {
             if *k == Kind::Video {
                 if let Some(&photo) = stems.get(&p.with_extension("")) {
                     live_of[photo] = Some(rel(root, p));
@@ -125,13 +130,13 @@ impl Library {
         }
         // Known rows first (cheap), then read the rest on every core.
         let mut known: Vec<Option<Known>> = Vec::with_capacity(files.len());
-        for (p, _, size, mtime) in &files {
+        for (p, _, size, mtime, _) in &files {
             known.push(index.get(&rel(root, p), *size, *mtime)?);
         }
         let todo: Vec<usize> = (0..files.len()).filter(|&i| known[i].is_none()).collect();
         progress.fetch_add(files.len() - todo.len(), Ordering::Relaxed);
         let read = parallel_map(todo.len(), |j| {
-            let (path, kind, size, _) = &files[todo[j]];
+            let (path, kind, size, _, _) = &files[todo[j]];
             let r = read_media(root, path, *kind, *size);
             progress.fetch_add(1, Ordering::Relaxed);
             if let Ok(m) = &r {
@@ -144,10 +149,10 @@ impl Library {
         index.batch(|ix| {
             for (j, r) in read.into_iter().enumerate() {
                 let i = todo[j];
-                let (path, _, size, mtime) = &files[i];
+                let (path, _, size, mtime, born) = &files[i];
                 match r {
                     Ok(mut m) => {
-                        m.time = if m.time == 0 { *mtime } else { m.time };
+                        m.time = if m.time == 0 { *born } else { m.time };
                         m.live = live_of[i].clone();
                         ix.put(&m, *mtime)?;
                         known[i] = Some(Known::Media(m));
@@ -160,7 +165,7 @@ impl Library {
             }
             Ok(())
         })?;
-        let present: std::collections::HashSet<String> = files.iter().map(|(p, _, _, _)| crate::index::key(&rel(root, p))).collect();
+        let present: std::collections::HashSet<String> = files.iter().map(|(p, _, _, _, _)| crate::index::key(&rel(root, p))).collect();
         index.forget_missing(&present)?;
 
         let mut media = Vec::new();
@@ -186,7 +191,7 @@ impl Library {
     pub fn same_as(&self, other: &Library) -> bool {
         self.media.len() == other.media.len()
             && self.unreadable.len() == other.unreadable.len()
-            && self.media.iter().zip(&other.media).all(|(a, b)| a.rel == b.rel && a.time == b.time && a.bytes == b.bytes)
+            && self.media.iter().zip(&other.media).all(|(a, b)| a.rel == b.rel && a.time == b.time && a.bytes == b.bytes && a.gps == b.gps)
     }
 }
 
@@ -198,6 +203,17 @@ fn drop_live_halves(media: &mut Vec<Media>) {
 
 fn mtime_of(meta: &std::fs::Metadata) -> i64 {
     meta.modified().ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map_or(0, |d| d.as_secs() as i64)
+}
+
+/// When the file was made: its creation time where the file system keeps
+/// one, else its last change. A copy gets a new creation time but keeps
+/// its last change, so the earlier of the two is taken.
+fn born_of(meta: &std::fs::Metadata) -> i64 {
+    let secs = |t: std::io::Result<std::time::SystemTime>| t.ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map(|d| d.as_secs() as i64);
+    match (secs(meta.created()), secs(meta.modified())) {
+        (Some(c), Some(m)) => c.min(m),
+        (c, m) => c.or(m).unwrap_or(0),
+    }
 }
 
 fn rel(root: &Path, p: &Path) -> PathBuf {
@@ -225,36 +241,49 @@ pub fn parallel_map<T: Send>(n: usize, f: impl Fn(usize) -> T + Sync) -> Vec<T> 
 }
 
 fn read_media(root: &Path, path: &Path, kind: Kind, size: u64) -> Result<Media, String> {
-    let (mut width, mut height, exif_time, orientation) = match kind {
-        Kind::Video => (16, 9, None, 1),
+    let (mut width, mut height, exif) = match kind {
+        Kind::Video => (16, 9, Exif::default()),
         Kind::Photo => {
             let dim = imagesize::size(path).map_err(|e| format!("not a readable image: {e}"))?;
-            let (t, o) = exif_info(path);
-            (dim.width as u32, dim.height as u32, t, o)
+            (dim.width as u32, dim.height as u32, exif_info(path))
         }
         Kind::Heic => {
             let data = std::fs::read(path).map_err(|e| e.to_string())?;
             let md = heif_oxide::read_metadata(&data).map_err(|e| format!("not a readable HEIC: {e:?}"))?;
-            let (t, _) = exif_info(path);
             // heif-oxide reports the size after the file's own rotation.
-            (md.width, md.height, t, 1)
+            (md.width, md.height, Exif { orientation: 1, ..exif_info(path) })
         }
     };
+    let orientation = exif.orientation;
     if (5..=8).contains(&orientation) {
         std::mem::swap(&mut width, &mut height);
     }
     if width == 0 || height == 0 {
         return Err("image has no pixels".into());
     }
-    Ok(Media { rel: rel(root, path), kind, width, height, time: exif_time.unwrap_or(0), bytes: size, live: None })
+    Ok(Media { rel: rel(root, path), kind, width, height, time: exif.time.unwrap_or(0), bytes: size, live: None, gps: exif.gps })
 }
 
-/// EXIF capture time (seconds since 1970, local time read as UTC) and
-/// orientation (1 when absent).
-pub fn exif_info(path: &Path) -> (Option<i64>, u32) {
-    let Ok(file) = std::fs::File::open(path) else { return (None, 1) };
+/// What the EXIF block says, as far as the palace cares.
+pub struct Exif {
+    /// Capture time (seconds since 1970, local time read as UTC).
+    pub time: Option<i64>,
+    /// 1 when absent.
+    pub orientation: u32,
+    /// (latitude, longitude) in degrees.
+    pub gps: Option<(f64, f64)>,
+}
+
+impl Default for Exif {
+    fn default() -> Exif {
+        Exif { time: None, orientation: 1, gps: None }
+    }
+}
+
+pub fn exif_info(path: &Path) -> Exif {
+    let Ok(file) = std::fs::File::open(path) else { return Exif::default() };
     let mut reader = std::io::BufReader::new(file);
-    let Ok(exif) = exif::Reader::new().read_from_container(&mut reader) else { return (None, 1) };
+    let Ok(exif) = exif::Reader::new().read_from_container(&mut reader) else { return Exif::default() };
     let orientation = exif.get_field(exif::Tag::Orientation, exif::In::PRIMARY).and_then(|f| f.value.get_uint(0)).unwrap_or(1);
     let time = [exif::Tag::DateTimeOriginal, exif::Tag::DateTime]
         .iter()
@@ -264,7 +293,23 @@ pub fn exif_info(path: &Path) -> (Option<i64>, u32) {
             _ => None,
         })
         .map(|d| days_from_civil(d.year as i64, d.month as i64, d.day as i64) * 86400 + d.hour as i64 * 3600 + d.minute as i64 * 60 + d.second as i64);
-    (time, orientation)
+    let degrees = |tag: exif::Tag, reference: exif::Tag, negative: u8| -> Option<f64> {
+        let f = exif.get_field(tag, exif::In::PRIMARY)?;
+        let exif::Value::Rational(v) = &f.value else { return None };
+        let dms: Vec<f64> = v.iter().map(|r| r.to_f64()).collect();
+        let value = dms.first()? + dms.get(1).unwrap_or(&0.0) / 60.0 + dms.get(2).unwrap_or(&0.0) / 3600.0;
+        let sign = match exif.get_field(reference, exif::In::PRIMARY).map(|r| &r.value) {
+            Some(exif::Value::Ascii(a)) if a.first().and_then(|s| s.first()) == Some(&negative) => -1.0,
+            _ => 1.0,
+        };
+        Some(value * sign)
+    };
+    let gps = match (degrees(exif::Tag::GPSLatitude, exif::Tag::GPSLatitudeRef, b'S'), degrees(exif::Tag::GPSLongitude, exif::Tag::GPSLongitudeRef, b'W')) {
+        // 0, 0 is what some cameras write when they had no fix.
+        (Some(la), Some(lo)) if la.is_finite() && lo.is_finite() && la.abs() <= 90.0 && lo.abs() <= 180.0 && (la, lo) != (0.0, 0.0) => Some((la, lo)),
+        _ => None,
+    };
+    Exif { time, orientation, gps }
 }
 
 /// Days since 1970-01-01 of a proleptic Gregorian date (Howard Hinnant).

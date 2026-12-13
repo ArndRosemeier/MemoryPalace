@@ -19,7 +19,7 @@ use engine::prelude::*;
 use std::collections::HashMap;
 
 /// Wheel points per notch (one click of a mouse wheel; trackpads add up).
-const NOTCH: f32 = 40.0;
+pub const NOTCH: f32 = 40.0;
 /// Wheel notches further apart than this start a new undo step.
 const GESTURE_GAP: f32 = 0.6;
 /// Seconds after the last change before shapes are written to the database.
