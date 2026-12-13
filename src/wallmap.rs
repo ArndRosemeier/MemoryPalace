@@ -427,9 +427,10 @@ impl WallMap {
                 world.set_name(e, "wall map frame");
                 self.fixed.push(e);
             }
-            // A dark backing board behind the tiles.
+            // A dark backing board behind the tiles, 4 cm back: at 1 cm it
+            // flickered through the map from across the hall (Arnd).
             let back = Shape::box_at((0.0, 0.0, 0.0), (p.len, self.height, 0.03), rgb(40, 30, 22))?;
-            let at = mid + Vec3::Y * (self.height * 0.5) - p.normal * 0.025;
+            let at = mid + Vec3::Y * (self.height * 0.5) - p.normal * 0.055;
             let e = world.place(back, Place::new(at.x, at.y, at.z).with_yaw_deg(yaw))?;
             world.set_name(e, "wall map board");
             self.fixed.push(e);
@@ -622,8 +623,9 @@ impl WallMap {
             }
             let n = self.panels[self.panel_at(t)].normal;
             let r = pin_radius(c.count);
-            let foot = self.point(t, v, -0.005);
-            m.append_translated(&Shape::cylinder(foot + n * (PIN_OUT * 0.5), n, 0.007, PIN_OUT, 8, rgb(150, 150, 156))?, Vec3::ZERO)?;
+            // The needle's end hides 2.5 cm behind the map, clear of it.
+            let foot = self.point(t, v, 0.0);
+            m.append_translated(&Shape::cylinder(foot + n * (PIN_OUT * 0.5 - 0.0125), n, 0.007, PIN_OUT + 0.025, 8, rgb(150, 150, 156))?, Vec3::ZERO)?;
             m.append_translated(&Shape::cylinder(foot + n * (PIN_OUT - 0.004), n, r * 0.75, 0.008, 16, rgb(190, 146, 68))?, Vec3::ZERO)?;
             m.append_translated(&Shape::ball(foot + n * (PIN_OUT + r * 0.8), r, rgb(168, 30, 24))?, Vec3::ZERO)?;
             any = true;
