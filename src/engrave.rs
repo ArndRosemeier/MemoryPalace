@@ -266,6 +266,8 @@ pub enum Dial {
     Pictures,
     /// Looking for changes: a magnifying glass, a plain 0 to 10 scale.
     Search,
+    /// Frames a second (settings machine): a film strip, 0 to 240 in tens.
+    Frames,
 }
 
 pub const FACE: u32 = 256;
@@ -297,20 +299,22 @@ pub fn gauge_face(dial: Dial) -> Picture {
     let ticks = match dial {
         Dial::Pictures => 25,
         Dial::Search => 20,
+        Dial::Frames => 24,
     };
     for t in 0..=ticks {
         let f = t as f32 / ticks as f32;
         let long = match dial {
             Dial::Pictures => t % 5 == 0,
             Dial::Search => t % 2 == 0,
+            Dial::Frames => t % 6 == 0,
         };
         let a = (-SWEEP_DEG * 0.5 + SWEEP_DEG * f).to_radians();
         let (r0, r1) = if long { (0.66, 0.84) } else { (0.74, 0.84) };
         let width = if long { 2.2 } else { 1.2 };
         line(&mut p, c + a.sin() * c * r0, c - a.cos() * c * r0, c + a.sin() * c * r1, c - a.cos() * c * r1, width, ink);
     }
-    // A red zone at the top of the scale.
-    for k in 0..60 {
+    // A red zone at the top of the scale (not on the frames gauge: fast is good there).
+    for k in 0..if dial == Dial::Frames { 0 } else { 60 } {
         let f = 0.85 + 0.15 * k as f32 / 59.0;
         let a = (-SWEEP_DEG * 0.5 + SWEEP_DEG * f).to_radians();
         disc(&mut p, c + a.sin() * c * 0.88, c - a.cos() * c * 0.88, 2.2, [0.62, 0.1, 0.08], false);
@@ -329,6 +333,22 @@ pub fn gauge_face(dial: Dial) -> Picture {
         Dial::Search => {
             ring(&mut p, c - 6.0, c + 36.0, 15.0, 3.0, ink);
             line(&mut p, c + 5.0, c + 47.0, c + 22.0, c + 64.0, 5.0, ink);
+        }
+        Dial::Frames => {
+            // A strip of film: two rails with sprocket holes, three frames.
+            let (x0, x1, y0, y1) = (c - 34.0, c + 34.0, c + 26.0, c + 58.0);
+            for y in [y0, y1] {
+                line(&mut p, x0, y, x1, y, 3.0, ink);
+            }
+            for k in 0..4 {
+                let x = x0 + 68.0 * k as f32 / 3.0;
+                line(&mut p, x, y0 + 7.0, x, y1 - 7.0, 2.0, ink);
+            }
+            for k in 0..7 {
+                let x = x0 + 4.0 + 60.0 * k as f32 / 6.0;
+                disc(&mut p, x, y0 + 3.5, 1.6, ink, false);
+                disc(&mut p, x, y1 - 3.5, 1.6, ink, false);
+            }
         }
     }
     p

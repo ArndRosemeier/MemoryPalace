@@ -217,7 +217,7 @@ pub fn convert(bgrx: &[u8], w: u32, h: u32, turn: u8, steps: u32) -> Vec<u8> {
             small[o + 3] = 255;
         }
     }
-    if turn % 4 == 0 {
+    if turn.is_multiple_of(4) {
         return small;
     }
     let (ow, oh) = if turn % 2 == 1 { (sh, sw) } else { (sw, sh) };

@@ -31,7 +31,7 @@
 | List folders to choose a library from | `browse::Browser` | `read_dir` elsewhere |
 | Work the entrance hall's console (drum, crank, lever, gauges, wing emblems) | `console::Console::frame` (returns an `Action`); built by `Console::raise` from `console::Kit` | egui windows for choosing |
 | Paint plates and gauge faces | `engrave::plate`, `engrave::gauge_face` | text drawn on screen for things in the world |
-| Shoot fixed views for before/after pictures | `PALACE_VIEW=hall\|gallery\|closeup\|edit\|map` (map: `PALACE_MAP_SELECT=lon0,lat0,lon1,lat1`, `PALACE_MAP_YAW`, `PALACE_MAP_OPEN=1`, `PALACE_MAP_BACK`, `PALACE_MAP_PITCH`) via `tools/shoot_views.sh` | hand-placed cameras in tests |
+| Shoot fixed views for before/after pictures | `PALACE_VIEW=hall\|machine\|gallery\|closeup\|edit\|map` (map: `PALACE_MAP_SELECT=lon0,lat0,lon1,lat1`, `PALACE_MAP_YAW`, `PALACE_MAP_OPEN=1`, `PALACE_MAP_BACK`, `PALACE_MAP_PITCH`) via `tools/shoot_views.sh` | hand-placed cameras in tests |
 
 ## Modules
 
@@ -42,6 +42,7 @@
 - `geo.rs`: Web Mercator, the map view (centre, zoom about the feet) and the map hall's doors: pictures gathered by fixed nested cells, finer when zoomed in.
 - `worldmap.rs`: the map floor painted with tiny-skia from Natural Earth (`assets/map/world.bin`, 1:10m `world10.bin` for close views and wall map tiles): lapis sea, cream land, brass coasts, lakes, rivers, graticule, stone weathering; the brass compass rim.
 - `places.rs`: town names for the map doors (Natural Earth populated places, `assets/map/places.bin`): each picture is pinned to the most prominent town within 60 km.
+- `machine.rs`: the settings machine in the entrance hall (on the longest free wall run, `furnish::Furnished::machine`): four levers over brass scales (picture lights, room lights, walk speed, turn speed), a knife switch (vsync), a three-stop dial (quality), a frames-a-second gauge; changes go to `Settings` and are saved.
 - `wallmap.rs`: the wall map in the Places hall: the world (80° N to 60° S) on two framed panels, cut into tiles painted finer near the visitor (210, 700, 1500 px/m), a ray hit test, the gilt mark of a dragged area.
 - `maproom.rs`: the Places map hall: floor disc painted in the background for the area marked on the wall map (click and drag), obelisk doors for the pictures inside it that rise and sink, a door that swings open into a gallery made for it (`Palace::open_side`), lamps over the map.
 - `settings.rs`: the last folder, between starts.

@@ -144,17 +144,29 @@ pub struct Furnished {
     pub lamps: Vec<Lamp>,
     /// Footprints the visitor walks round (world x, z).
     pub solids: Vec<(Vec2, Vec2)>,
+    /// Where the settings machine stands: the wall's foot in the middle of
+    /// the longest free run (world), and the wall's normal.
+    pub machine: Option<(Vec3, Vec3)>,
 }
+
+/// The settings machine needs this much free wall.
+const MACHINE_RUN: f32 = 3.5;
 
 /// Furnish the hall built from `plan` at `origin` (the console stands in
 /// the middle, clear of the walls, so nothing here comes near it).
 pub fn furnish(world: &mut World, kit: &HallKit, plan: &Plan, origin: Vec3) -> EngineResult<Furnished> {
-    let mut out = Furnished { entities: Vec::new(), lamps: Vec::new(), solids: Vec::new() };
+    let mut out = Furnished { entities: Vec::new(), lamps: Vec::new(), solids: Vec::new(), machine: None };
     let mut deal = 0usize;
     let mut placed: Vec<(&ModelScene, Place, String)> = Vec::new();
     let mut valves: Vec<Place> = Vec::new();
     let mut pipes: Vec<(Vec3, Vec3)> = Vec::new();
     let title_edge = plan.title_spot(None).map(|t| t.edge);
+    // The longest free run (not under the hall's name) holds the settings machine.
+    let machine_run = (0..plan.floor.len())
+        .filter(|&e| title_edge != Some(e))
+        .flat_map(|e| plan.free_runs(e, 0.95).into_iter().map(move |r| (e, r)))
+        .filter(|(_, (r0, r1))| r1 - r0 >= MACHINE_RUN)
+        .max_by(|a, b| (a.1 .1 - a.1 .0).total_cmp(&(b.1 .1 - b.1 .0)));
     for e in 0..plan.floor.len() {
         let (a, _) = plan.edge(e);
         let (d, n) = plan.edge_frame(e);
@@ -162,6 +174,10 @@ pub fn furnish(world: &mut World, kit: &HallKit, plan: &Plan, origin: Vec3) -> E
         let yaw = crate::palace::yaw_of(n3);
         let wall = |s: f32, out: f32, y: f32| origin + Vec3::new(a.x + d.x * s + n.x * out, y, a.y + d.y * s + n.y * out);
         for (r0, r1) in plan.free_runs(e, 0.95) {
+            if machine_run == Some((e, (r0, r1))) {
+                out.machine = Some((wall((r0 + r1) * 0.5, 0.0, 0.0), n3));
+                continue;
+            }
             // 0.2 m kept free at each end for the pipe's risers.
             for (piece, mid) in fill_run(r1 - r0 - 0.4, &mut deal) {
                 let s = r0 + 0.2 + mid;
@@ -222,7 +238,7 @@ pub fn furnish(world: &mut World, kit: &HallKit, plan: &Plan, origin: Vec3) -> E
         // A row of framed maps and a ship's wheel high on the walls, above
         // the sconces (not on the wall that carries the hall's name).
         let len = plan.edge_len(e);
-        if title_edge != Some(e) {
+        if title_edge != Some(e) && machine_run.is_none_or(|(me, _)| me != e) {
             for (r0, r1) in plan.free_runs(e, 0.7) {
                 let count = ((r1 - r0) / 1.35).floor() as usize;
                 for k in 0..count {
