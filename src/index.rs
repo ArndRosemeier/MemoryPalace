@@ -23,7 +23,7 @@ pub enum Known {
     Unreadable(String),
 }
 
-const SCHEMA_VERSION: i64 = 3;
+const SCHEMA_VERSION: i64 = 4;
 
 impl Index {
     pub fn open(path: &Path) -> Result<Index, String> {
@@ -84,6 +84,12 @@ impl Index {
                 "ALTER TABLE files ADD COLUMN lat REAL; ALTER TABLE files ADD COLUMN lon REAL; ALTER TABLE files ADD COLUMN geo INTEGER NOT NULL DEFAULT 0;",
             )
             .map_err(|e| e.to_string())?;
+            db.pragma_update(None, "user_version", SCHEMA_VERSION).map_err(|e| e.to_string())?;
+        } else if version == 3 {
+            // Version 4 reads a video's shape, turn and capture date from
+            // the file (mov.rs) where it took 16:9 and the file's date:
+            // its rows are read again by the next background scan.
+            db.execute_batch("UPDATE files SET geo = 0 WHERE kind = 'video';").map_err(|e| e.to_string())?;
             db.pragma_update(None, "user_version", SCHEMA_VERSION).map_err(|e| e.to_string())?;
         } else if version != SCHEMA_VERSION {
             db.execute_batch(

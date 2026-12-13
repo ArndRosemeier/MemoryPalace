@@ -4,6 +4,9 @@ One screen, overwritten in place.
 
 ## Now
 
+- 2026-12-13: videos play on their wall with sound (click one; click again to pause), as
+  their poster with a gilt play button until then. Windows only (Media Foundation). Waiting
+  for Arnd to try it on his PC.
 - 2026-12-13: rescan from the console (lever on the open folder asks first).
 - 2026-12-13: the Places hall's wall map: click and drag an area, it is laid on the floor (finer 1:10m outlines), doors for the pictures inside it; tiles painted finer up close. The wheel zoom is gone (ledger 47). Waiting for Arnd to try it.
 - 2026-12-13: the Places wing: a round map hall, wheel zoom round the feet, obelisk doors named after towns that open into their galleries. Waiting for Arnd to try it.
@@ -24,8 +27,7 @@ One screen, overwritten in place.
   (AssetGenerator), dust motes in rooms, finer marble veins, a fade or glow as you pass a door.
 - CI: the Engine is a private git dependency, so a CI job needs a token with read
   access to it before fmt/clippy/tests can run on GitHub.
-- M3 rooms from queries (and creating rooms in the world), M4 video (FFmpeg + engine
-  texture update in place), M5 polish.
+- M3 rooms from queries (and creating rooms in the world), video seeking and a progress bar, M5 polish.
 - Editing follow-ups: snap corners to right angles, move doors along walls, finishes
   from AssetGenerator (panelling, damask).
 

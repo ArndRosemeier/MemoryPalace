@@ -125,7 +125,7 @@ dependencies = [
  "objc2-foundation 0.3.2",
  "parking_lot",
  "percent-encoding",
- "windows-sys 0.61.2",
+ "windows-sys 0.59.0",
  "x11rb",
 ]
 
@@ -698,7 +698,7 @@ dependencies = [
 [[package]]
 name = "engine"
 version = "0.1.0"
-source = "git+https://github.com/ArndRosemeier/Engine?branch=main#25d47b366a3e77eb81e4e748cf8210d5a069c629"
+source = "git+https://github.com/ArndRosemeier/Engine?branch=main#823d548666b6b8a9a7abe2cd5b8a0b08ef4d7f2a"
 dependencies = [
  "ash",
  "bytemuck",
@@ -766,7 +766,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e35d6e78f4cebb90e51d543db8fe41528851d6deeef6ef21ebd4bfdc1e784776"
 dependencies = [
  "libc",
- "windows-sys 0.61.2",
+ "windows-sys 0.59.0",
 ]
 
 [[package]]
@@ -1668,6 +1668,7 @@ dependencies = [
  "tiny-skia",
  "ttf-parser",
  "walkdir",
+ "windows 0.58.0",
 ]
 
 [[package]]
@@ -2763,7 +2764,7 @@ dependencies = [
  "errno",
  "libc",
  "linux-raw-sys 0.12.1",
- "windows-sys 0.61.2",
+ "windows-sys 0.59.0",
 ]
 
 [[package]]
@@ -3731,7 +3732,7 @@ checksum = "a28ac98ddc8b9274cb41bb4d9d4d5c425b6020c50c46f25559911905610b4a88"
 [[package]]
 name = "wgpu"
 version = "25.0.2"
-source = "git+https://github.com/ArndRosemeier/Engine?branch=main#25d47b366a3e77eb81e4e748cf8210d5a069c629"
+source = "git+https://github.com/ArndRosemeier/Engine?branch=main#823d548666b6b8a9a7abe2cd5b8a0b08ef4d7f2a"
 dependencies = [
  "arrayvec",
  "bitflags 2.13.2",
@@ -3758,7 +3759,7 @@ dependencies = [
 [[package]]
 name = "wgpu-core"
 version = "25.0.2"
-source = "git+https://github.com/ArndRosemeier/Engine?branch=main#25d47b366a3e77eb81e4e748cf8210d5a069c629"
+source = "git+https://github.com/ArndRosemeier/Engine?branch=main#823d548666b6b8a9a7abe2cd5b8a0b08ef4d7f2a"
 dependencies = [
  "arrayvec",
  "bit-set",
@@ -3889,7 +3890,7 @@ version = "0.1.11"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c2a7b1c03c876122aa43f3020e6c3c3ee5c05081c9a00739faf7503aeba10d22"
 dependencies = [
- "windows-sys 0.61.2",
+ "windows-sys 0.59.0",
 ]
 
 [[package]]
@@ -4022,15 +4023,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "1e38bc4d79ed67fd075bcc251a1c39b32a1776bbe92e5bef1f0bf1f8c531853b"
 dependencies = [
  "windows-targets 0.52.6",
-]
-
-[[package]]
-name = "windows-sys"
-version = "0.61.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ae137229bcbd6cdf0f7b80a31df61766145077ddf49416a728b02cb3921ff3fc"
-dependencies = [
- "windows-link 0.2.1",
 ]
 
 [[package]]

@@ -180,3 +180,18 @@ See the landing sections below.
   (Reykjavík, Porto and 7 more; Cape Town; Tokyo; Sydney); `PALACE_MAP_OPEN=1` shows the Cape Town gallery through the open door;
   `PALACE_MAP_SELECT=-12,35,25,62` lays Europe on the floor (doors Paris, Berlin and Hamburg, Rome and Munich, ...); `PALACE_MAP_YAW=78.5 PALACE_MAP_BACK=-10.5 PALACE_MAP_PITCH=8` stands 3.5 m from the wall map (tiles repainted finer, rivers show). With and without a selection. `PALACE_WALL_ZOOM=lon,lat,times` zooms the wall map (Lisbon at 200: Tagus estuary, sea blue). `PALACE_MAP_OPEN=1 PALACE_MAP_TRIP=1` (a door of a few hundred pictures) goes two rooms deep and back: check "the map hall stays standing behind its door". `PALACE_ZFIGHT=1` on `map` and `hall`: 0 fighting pairs.
 - Not run: a walk through an obelisk door in a verify run (by hand on Arnd's PC), the 1800-frame demo.
+
+## Landing 11 (videos: poster, play button, playback with sound), 2026-12-13
+
+- `cargo test --release`: 63 passed (new: `video::tests` x2, `mov::tests` x2,
+  `build::tests::play_buttons_never_z_fight_with_their_screen`), each under 100 ms.
+- `cargo check --release --target x86_64-pc-windows-gnu` (mingw): the Windows code
+  (`poster.rs`, `video.rs`) compiles without a warning.
+- `mov::read` on the 8 iPhone MOVs of the sample library agrees with ffprobe (size, turn,
+  capture date, place); the turn's direction checked against ffmpeg's autorotation.
+- Verify `PALACE_VIEW=video`: a portrait video's frame is portrait, the gilt play button sits on
+  it, the HUD counts videos without a poster (none on Linux: posters come from Windows).
+- Not run here: decoding and sound (Windows only). To try on Windows:
+  `PALACE_VIEW=video PALACE_VIDEO_PLAY=1`, or click a video.
+- Engine PR #401 (0.320): `game_textures_update_in_place_and_free_cleanly`, CI green.
+

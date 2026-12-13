@@ -243,7 +243,10 @@ pub fn parallel_map<T: Send>(n: usize, f: impl Fn(usize) -> T + Sync) -> Vec<T> 
 
 fn read_media(root: &Path, path: &Path, kind: Kind, size: u64) -> Result<Media, String> {
     let (mut width, mut height, exif) = match kind {
-        Kind::Video => (16, 9, Exif::default()),
+        Kind::Video => {
+            let v = crate::mov::read(path)?;
+            (v.width, v.height, Exif { time: v.time, orientation: 1, gps: v.gps })
+        }
         Kind::Photo => {
             let dim = imagesize::size(path).map_err(|e| format!("not a readable image: {e}"))?;
             (dim.width as u32, dim.height as u32, exif_info(path))

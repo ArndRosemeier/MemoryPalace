@@ -7,6 +7,7 @@
 //! while the folder is read; later visits open at once from the index
 //! (`index.rs`) and look for changes in the background.
 
+use crate::library::Kind;
 mod browse;
 mod build;
 mod console;
@@ -24,10 +25,13 @@ mod lettering;
 mod library;
 mod loader;
 mod maproom;
+mod mov;
 mod palace;
 mod places;
 mod plan;
+mod poster;
 mod settings;
+mod video;
 mod walker;
 mod wallmap;
 mod worldmap;
@@ -149,6 +153,8 @@ enum View {
     /// The entrance hall from one corner across to the other, the ceiling in view.
     HallWide,
     Gallery,
+    /// A close look at the first video (PALACE_VIDEO_PLAY=1 plays it).
+    Video,
     Closeup,
     Edit,
     Title,
@@ -168,12 +174,13 @@ fn view_from_env() -> EngineResult<Option<View>> {
         Some("hall") => Ok(Some(View::Hall)),
         Some("hallwide") => Ok(Some(View::HallWide)),
         Some("gallery") => Ok(Some(View::Gallery)),
+        Some("video") => Ok(Some(View::Video)),
         Some("closeup") => Ok(Some(View::Closeup)),
         Some("edit") => Ok(Some(View::Edit)),
         Some("title") => Ok(Some(View::Title)),
         Some("door") => Ok(Some(View::Door)),
         Some("map") => Ok(Some(View::Map)),
-        Some(other) => Err(EngineError::InvalidValue(format!("PALACE_VIEW={other:?}: use hall, hallwide, gallery, closeup, edit, title, door or map"))),
+        Some(other) => Err(EngineError::InvalidValue(format!("PALACE_VIEW={other:?}: use hall, hallwide, gallery, video, closeup, edit, title, door or map"))),
     }
 }
 
@@ -488,7 +495,11 @@ impl App {
             };
             match demo {
                 Some(d) => d.drive(world, frame, palace, walker, &mut self.editor, self.console.as_mut())?,
-                None => drive(world, frame, palace, walker, self.editor.on, &desk),
+                None => {
+                    if let Some(i) = drive(world, frame, palace, walker, self.editor.on, &desk) {
+                        palace.toggle_video(world, i)?;
+                    }
+                }
             }
         }
         // Through a door: the portal moves the eye to the room beyond.
@@ -514,6 +525,7 @@ impl App {
 
         let focal_px = frame.height as f32 * 0.5 / (FOV.to_radians() * 0.5).tan();
         palace.update_pictures(world, eye, focal_px, demo.is_some() || self.view.is_some())?;
+        palace.tick_video(world, frame.dt)?;
         self.editor.frame(world, frame, palace, walker.feet, eye)?;
         // The map hall: zoom, obelisks, their doors.
         let map_free = !self.editor.on && !walker.focused() && self.fade.is_none();
@@ -546,6 +558,10 @@ impl App {
         frame.ui.text_styled(Anchor::TopLeft, format!("{} pictures here", node.items.len()), 14.0, rgb(200, 190, 175));
         if !palace.lib.unreadable.is_empty() {
             frame.ui.text_styled(Anchor::TopLeft, format!("{} files could not be read", palace.lib.unreadable.len()), 14.0, rgb(255, 170, 150));
+        }
+        if palace.stats.no_poster > 0 {
+            let why = palace.stats.no_poster_why.as_deref().unwrap_or("");
+            frame.ui.text_styled(Anchor::TopLeft, format!("{} videos show no picture: {why}", palace.stats.no_poster), 14.0, rgb(255, 170, 150));
         }
         let loading = palace.loader.pending();
         if loading > 0 {
@@ -717,6 +733,24 @@ fn stage_view(world: &mut World, frame: &Frame, palace: &mut Palace, walker: &mu
         walker.turn(0.0, 12.0);
         return Ok(());
     }
+    if view == View::Video {
+        let videos: std::collections::HashSet<usize> = (0..palace.lib.media.len()).filter(|&m| palace.lib.media[m].kind == Kind::Video).collect();
+        let is_video = |m: usize| videos.contains(&m);
+        let Some(node) = (0..palace.tree.nodes.len()).find(|&n| palace.node(n).items.iter().any(|&m| is_video(m))) else {
+            return Err(EngineError::InvalidValue("PALACE_VIEW=video: the library has no videos".into()));
+        };
+        palace.ensure_around(world, node)?;
+        let room = &palace.rooms[&node];
+        let Some(i) = room.pictures.iter().position(|p| is_video(p.media)) else { return Ok(()) };
+        let p = &room.pictures[i];
+        let feet = Vec3::new(p.center.x, 0.0, p.center.z) + p.normal * 2.5;
+        *walker = Walker::new(feet, palace::yaw_of(-p.normal));
+        walker.look_at(p.center, p.normal, p.h, p.w, FOV, frame.aspect);
+        if engine::env::flag("PALACE_VIDEO_PLAY", false) {
+            palace.toggle_video(world, i)?;
+        }
+        return Ok(());
+    }
     // The fullest gallery, seen along its long wall from near one end.
     let node = (0..palace.tree.nodes.len()).max_by_key(|&n| palace.node(n).items.len()).unwrap_or(Tree::ROOT);
     palace.ensure_around(world, node)?;
@@ -761,16 +795,26 @@ fn stage_view(world: &mut World, frame: &Frame, palace: &mut Palace, walker: &mu
     Ok(())
 }
 
-/// The visitor's own input.
-fn drive(world: &World, frame: &Frame, palace: &Palace, walker: &mut Walker, editing: bool, desk: &[(Vec2, Vec2)]) {
+/// The visitor's own input. Returns a video in the current room to play,
+/// pause or go on with (`Palace::toggle_video`).
+fn drive(world: &World, frame: &Frame, palace: &Palace, walker: &mut Walker, editing: bool, desk: &[(Vec2, Vec2)]) -> Option<usize> {
     let input = &frame.input;
     let wish = input.move_dir_xz(walker.yaw);
+    let video = |i: usize| palace.current_picture(Some(i)).is_some_and(|p| palace.lib.media[p.media].kind == Kind::Video);
     if walker.focused() {
+        // Looking closely at a video, a click on it plays or pauses it.
+        if input.mouse_clicked(MouseButton::Left) && wish.length_squared() == 0.0 {
+            let (origin, dir) = world.cursor_ray(frame);
+            if let Some(i) = palace.pick(origin, dir).filter(|&i| video(i)) {
+                walker.walk(Vec3::ZERO, 0.0, frame.dt, &[]);
+                return Some(i);
+            }
+        }
         if wish.length_squared() > 0.0 || input.mouse_clicked(MouseButton::Left) || input.mouse_clicked(MouseButton::Right) {
             walker.leave_focus();
         }
         walker.walk(Vec3::ZERO, 0.0, frame.dt, &[]);
-        return;
+        return None;
     }
     if input.mouse_down(MouseButton::Right) {
         let d = input.mouse_delta();
@@ -784,10 +828,16 @@ fn drive(world: &World, frame: &Frame, palace: &Palace, walker: &mut Walker, edi
     // While shaping the room a click selects (editor.rs) instead.
     if input.mouse_clicked(MouseButton::Left) && !editing {
         let (origin, dir) = world.cursor_ray(frame);
-        if let Some(p) = palace.current_picture(palace.pick(origin, dir)) {
+        let i = palace.pick(origin, dir);
+        if let Some(p) = palace.current_picture(i) {
             walker.look_at(p.center, p.normal, p.h, p.w, FOV, frame.aspect);
+            // A video starts as one goes up to it (one playing goes on).
+            if palace.playing() != Some(p.media) {
+                return i.filter(|&i| video(i));
+            }
         }
     }
+    None
 }
 
 /// A scripted visit for verify runs: stand in the hall, walk through the

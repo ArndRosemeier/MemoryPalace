@@ -438,6 +438,9 @@ impl WallMap {
         let Some((a, b)) = area else { return Ok(()) };
         let (ta, va) = self.to_wall(a.min(b));
         let (tb, vb) = self.to_wall(a.max(b));
+        // An edge past the map's border is not drawn (it would lie on the frame).
+        let shown = |x: f32, top: f32| (0.0..=top).contains(&x);
+        let (left, right, high, low) = (shown(ta, self.length), shown(tb, self.length), shown(va, self.height), shown(vb, self.height));
         let (ta, tb) = (ta.clamp(0.0, self.length), tb.clamp(0.0, self.length));
         let (va, vb) = (va.clamp(0.0, self.height), vb.clamp(0.0, self.height));
         let gold = rgb(255, 206, 96);
@@ -450,13 +453,14 @@ impl WallMap {
                 continue;
             }
             let yaw = crate::palace::yaw_of(pn.normal);
-            let mut quads: Vec<(f32, f32, f32, f32, Color, f32)> = vec![
-                ((t0 + t1) * 0.5, (va + vb) * 0.5, t1 - t0, vb - va, wash, 0.014),
-                ((t0 + t1) * 0.5, va, t1 - t0, line, gold, 0.03),
-                ((t0 + t1) * 0.5, vb, t1 - t0, line, gold, 0.03),
-            ];
-            for t in [ta, tb] {
-                if t >= pn.t0 - 1e-3 && t <= pn.t0 + pn.len + 1e-3 {
+            let mut quads: Vec<(f32, f32, f32, f32, Color, f32)> = vec![((t0 + t1) * 0.5, (va + vb) * 0.5, t1 - t0, vb - va, wash, 0.014)];
+            for (v, on) in [(va, high), (vb, low)] {
+                if on {
+                    quads.push(((t0 + t1) * 0.5, v, t1 - t0, line, gold, 0.03));
+                }
+            }
+            for (t, on) in [(ta, left), (tb, right)] {
+                if on && t >= pn.t0 - 1e-3 && t <= pn.t0 + pn.len + 1e-3 {
                     quads.push((t, (va + vb) * 0.5, line, vb - va + line, gold, 0.03));
                 }
             }

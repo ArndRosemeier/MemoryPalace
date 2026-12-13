@@ -68,6 +68,18 @@ pub fn push_quad(m: &mut Mesh, q: [Vec3; 4], normal: Vec3, color: Color) -> Engi
     m.add_quad(ids[0], ids[1], ids[2], ids[3])
 }
 
+/// A triangle, corners counter-clockwise seen from the side `normal` points to.
+pub fn push_tri(m: &mut Mesh, t: [Vec3; 3], normal: Vec3, color: Color) -> EngineResult<()> {
+    let mut ids = Vec::with_capacity(3);
+    for p in t {
+        let id = m.add_point(p)?;
+        m.set_point_normal(id, normal)?;
+        m.set_point_color(id, color)?;
+        ids.push(id);
+    }
+    m.add_triangle(ids[0], ids[1], ids[2])
+}
+
 /// A quad with texture coordinates: (0,0) at the top left corner.
 pub fn picture_quad(w: f32, h: f32, color: Color) -> EngineResult<Mesh> {
     let mut m = Mesh::new();
@@ -271,6 +283,43 @@ pub fn door_plate(name: &str) -> EngineResult<Mesh> {
     // The letters stand on the face, 2 mm sunk into it.
     let letters = crate::lettering::text_mesh(font, &text, cap, 0.014, gilt).map_err(EngineError::InvalidValue)?;
     m.append_translated(&letters, Vec3::new(0.0, -cap * 0.5, 0.013))?;
+    m.set_surface_material(SurfaceMaterial { roughness: 0.3, metallic: 0.9, ..SurfaceMaterial::default() });
+    Ok(m)
+}
+
+/// A play button for a video's screen, radius `r`, facing +Z: a dark
+/// bronze disc with a gilt rim and a gilt triangle pointing right. Its
+/// back stands 1 cm off the screen (the z-fight rule), the triangle 2.6 cm.
+pub fn play_button(r: f32) -> EngineResult<Mesh> {
+    const SIDES: usize = 32;
+    let bronze = rgb(40, 30, 22);
+    let gilt = rgb(236, 196, 112);
+    let mut m = Mesh::new();
+    let at = |a: f32, rad: f32, z: f32| Vec3::new(a.cos() * rad, a.sin() * rad, z);
+    let step = std::f32::consts::TAU / SIDES as f32;
+    let (z0, z1, z2) = (0.010, 0.016, 0.020);
+    for i in 0..SIDES {
+        let (a, b) = (i as f32 * step, (i + 1) as f32 * step);
+        let mid = Vec3::new(((a + b) * 0.5).cos(), ((a + b) * 0.5).sin(), 0.0);
+        // Disc face inside the rim, and the disc's edge.
+        let inner = r * 0.82;
+        push_tri(&mut m, [Vec3::new(0.0, 0.0, z1), at(a, inner, z1), at(b, inner, z1)], Vec3::Z, bronze)?;
+        // The rim: face, outer edge down to the disc's back, inner edge.
+        push_quad(&mut m, [at(a, inner, z2), at(a, r, z2), at(b, r, z2), at(b, inner, z2)], Vec3::Z, gilt)?;
+        push_quad(&mut m, [at(a, r, z0), at(b, r, z0), at(b, r, z2), at(a, r, z2)], mid, gilt)?;
+        push_quad(&mut m, [at(b, inner, z1), at(a, inner, z1), at(a, inner, z2), at(b, inner, z2)], -mid, gilt)?;
+    }
+    // The triangle: centred on its centroid, 2 mm into the disc face.
+    let s = r * 0.5;
+    let tri = [Vec3::new(s, 0.0, 0.0), Vec3::new(-s * 0.5, s * 0.866, 0.0), Vec3::new(-s * 0.5, -s * 0.866, 0.0)];
+    let (tz0, tz1) = (z1 - 0.002, 0.026);
+    let lift = |p: Vec3, z: f32| Vec3::new(p.x, p.y, z);
+    push_tri(&mut m, [lift(tri[0], tz1), lift(tri[1], tz1), lift(tri[2], tz1)], Vec3::Z, gilt)?;
+    for k in 0..3 {
+        let (a, b) = (tri[k], tri[(k + 1) % 3]);
+        let n = Vec3::new(b.y - a.y, a.x - b.x, 0.0).normalize();
+        push_quad(&mut m, [lift(a, tz0), lift(b, tz0), lift(b, tz1), lift(a, tz1)], n, gilt)?;
+    }
     m.set_surface_material(SurfaceMaterial { roughness: 0.3, metallic: 0.9, ..SurfaceMaterial::default() });
     Ok(m)
 }
@@ -635,6 +684,20 @@ mod tests {
         }
         let report = check.run();
         assert!(report.is_clean(), "{}", report.summary(25));
+    }
+
+    /// A video's play button over its screen, at the smallest and largest
+    /// sizes the palace hangs it.
+    #[test]
+    fn play_buttons_never_z_fight_with_their_screen() {
+        for (w, h) in [(0.4, 0.3), (1.6, 0.9)] {
+            let mut check = ZFightCheck::new().options(zfight_rule());
+            check.add("screen", &picture_quad(w, h, rgb(255, 255, 255)).unwrap(), Place::new(0.0, 1.5, 0.0));
+            let r = (w.min(h) * 0.14f32).clamp(0.05, 0.16);
+            check.add("play button", &play_button(r).unwrap(), Place::new(0.0, 1.5, 0.0));
+            let report = check.run();
+            assert!(report.is_clean(), "{}", report.summary(10));
+        }
     }
 
     /// Halls and a small gallery (under 100 ms in release).
