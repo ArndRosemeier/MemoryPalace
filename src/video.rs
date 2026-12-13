@@ -309,6 +309,20 @@ pub fn yuv_to_rgba(buf: &[u8], pitch: usize, coded_h: usize, w: u32, h: u32, f: 
     Some(turn_rgba(out, sw, sh, turn))
 }
 
+/// Rows of the luma plane in a frame buffer of `len` bytes, `pitch` apart:
+/// the chroma plane starts after them. A buffer that holds exactly whole
+/// planes tells it (decoders pad the height, 1080 to 1088, without saying);
+/// otherwise the coded height, as far as the buffer reaches.
+#[cfg_attr(not(windows), allow(dead_code))] // used by the Windows decoder
+fn plane_rows(len: usize, pitch: usize, coded: usize) -> usize {
+    let rows = len * 2 / (3 * pitch);
+    if rows >= coded && rows * pitch * 3 / 2 == len {
+        rows
+    } else {
+        coded.min(rows)
+    }
+}
+
 /// Turn an RGBA picture `turn` quarter turns clockwise.
 #[cfg_attr(not(windows), allow(dead_code))] // used by the Windows decoder
 fn turn_rgba(small: Vec<u8>, sw: usize, sh: usize, turn: u8) -> Vec<u8> {
@@ -530,8 +544,7 @@ mod imp {
                                 if pitch > 0 && len > 0 {
                                     let data = std::slice::from_raw_parts(p as *const u8, len);
                                     let pitch = pitch as usize;
-                                    // Coded height as laid out in this buffer.
-                                    let coded_h = (lay.coded.1 as usize).min(len * 2 / (3 * pitch));
+                                    let coded_h = plane_rows(len, pitch, lay.coded.1 as usize);
                                     rgba = yuv_to_rgba(data, pitch, coded_h, w, h, lay.yuv, turn, steps);
                                 }
                                 let _ = b2.Unlock2D();
@@ -541,7 +554,7 @@ mod imp {
                             if buf.Lock(&mut p, None, Some(&mut l)).is_ok() {
                                 let data = std::slice::from_raw_parts(p as *const u8, l as usize);
                                 let pitch = lay.coded.0 as usize * bps;
-                                let coded_h = (lay.coded.1 as usize).min(l as usize * 2 / (3 * pitch.max(1)));
+                                let coded_h = plane_rows(l as usize, pitch.max(1), lay.coded.1 as usize);
                                 rgba = yuv_to_rgba(data, pitch, coded_h, w, h, lay.yuv, turn, steps);
                                 let _ = buf.Unlock();
                             }
@@ -826,6 +839,16 @@ mod tests {
         assert!((t - 2.0).abs() < 1e-6, "{t}");
         // Paused: it stands.
         assert_eq!(c.tick(1.0 / 60.0, true, Some(0.0)), t);
+    }
+
+    #[test]
+    fn padded_planes_are_found_from_the_buffer_length() {
+        // 1920x1080 said, 1088 rows in the buffer: chroma after 1088 rows.
+        assert_eq!(plane_rows(1920 * 1088 * 3 / 2, 1920, 1080), 1088);
+        assert_eq!(plane_rows(1920 * 1088 * 3 / 2, 1920, 1088), 1088);
+        // Spare bytes at the end: the coded height.
+        assert_eq!(plane_rows(1920 * 1088 * 3 / 2 + 4096, 1920, 1088), 1088);
+        assert_eq!(plane_rows(1472 * 1088 * 3 / 2, 1472, 1088), 1088);
     }
 
     #[test]

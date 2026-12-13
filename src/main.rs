@@ -148,6 +148,10 @@ struct App {
     going_home: bool,
     /// Seconds since the visitor's place was last looked at for saving.
     spot_clock: f32,
+    /// PALACE_TOUR=1: step into a new room every 2 s (rooms in tree order,
+    /// 16 of them), then quit; with PALACE_TIMING=1, for measuring the stall
+    /// on entering a room on a real machine. Saves nothing.
+    tour: Option<(f32, usize)>,
     /// PALACE_ZFIGHT=1: scan the built rooms for z-fighting once, print it and fail the verify run on any.
     zfight: Option<bool>,
 }
@@ -240,6 +244,7 @@ fn main() -> EngineResult<()> {
         zfight: engine::env::flag("PALACE_ZFIGHT", false).then_some(false),
         going_home: false,
         spot_clock: 0.0,
+        tour: engine::env::flag("PALACE_TOUR", false).then_some((0.0, 0)),
     };
     let settings = Settings::default().window(1600, 900).vsync(app.settings.vsync).quality(quality_of(app.settings.quality));
     Engine::run_with_settings("Memory palace", settings, move |world, frame| app.frame(world, frame))
@@ -289,6 +294,7 @@ impl App {
             world.set_quality(quality_of(self.settings.quality));
             self.stage = Some(self.open(world)?);
         }
+        let cpu = std::time::Instant::now();
         let mut stage = self.stage.take().expect("stage");
         if world.take_close_requested() {
             if let Stage::Walking { palace, walker, .. } = &stage {
@@ -304,6 +310,15 @@ impl App {
             Some(n) => n,
             None => stage,
         });
+        // PALACE_TIMING=1: every frame that took long, and what the app's
+        // own work in it cost (the rest is the engine: drawing, uploads).
+        if frame.dt > 0.04 && engine::env::flag("PALACE_TIMING", false) {
+            let room = match self.stage.as_ref().expect("stage") {
+                Stage::Walking { palace, .. } => palace.node(palace.current).name.clone(),
+                Stage::Loading { .. } => "loading".into(),
+            };
+            eprintln!("TIMING frame {:.0} ms at {:.1} s (app work {:.1} ms), in {room:?}", frame.dt * 1e3, frame.time, cpu.elapsed().as_secs_f64() * 1e3);
+        }
         self.draw_fade(frame);
         if let Some(n) = &self.notice {
             frame.ui.text_styled(Anchor::Top, n, 16.0, rgb(255, 190, 170));
@@ -391,7 +406,7 @@ impl App {
     /// most once a second and on closing. Fixed views and the
     /// demo leave the saved place alone.
     fn remember_spot(&mut self, palace: &Palace, walker: &Walker) {
-        if self.view.is_some() || self.demo {
+        if self.view.is_some() || self.demo || self.tour.is_some() {
             return;
         }
         let (Some(folder), Some(room)) = (self.root.clone(), palace.rooms.get(&palace.current)) else { return };
@@ -419,7 +434,7 @@ impl App {
     /// Back where the visitor stood when the app closed, if that room is in
     /// this library still (rooms are found by key, so a rescan keeps them).
     fn restore_spot(&mut self, world: &mut World, palace: &mut Palace) -> EngineResult<Option<Walker>> {
-        if self.view.is_some() || self.demo {
+        if self.view.is_some() || self.demo || self.tour.is_some() {
             return Ok(None);
         }
         let Some(spot) = self.settings.last.clone() else { return Ok(None) };
@@ -641,6 +656,28 @@ impl App {
                     m.clear(world);
                 }
                 self.console_hall = None;
+            }
+        }
+        if let Some((t, k)) = self.tour.as_mut() {
+            *t += frame.dt;
+            if *t >= 2.0 {
+                *t = 0.0;
+                *k += 1;
+                let order: Vec<usize> = (0..palace.tree.nodes.len()).filter(|&n| !palace.is_map_hall(n)).take(16).collect();
+                match order.get(*k) {
+                    Some(&next) => {
+                        let t0 = std::time::Instant::now();
+                        palace.ensure_around(world, next)?;
+                        *walker = start_pose_in(palace, next);
+                        eprintln!(
+                            "TIMING tour: into {:?} ({} pictures), {:.1} ms",
+                            palace.node(next).name,
+                            palace.node(next).items.len(),
+                            t0.elapsed().as_secs_f64() * 1e3
+                        );
+                    }
+                    None => world.request_exit(),
+                }
             }
         }
         // Home: the brass medallion (or the Home key) away from the hall.
