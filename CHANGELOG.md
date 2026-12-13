@@ -2,6 +2,10 @@
 
 Newest first. Every push to main adds one entry: `python tools/bump_version.py "what it brings"`.
 
+## 0.107 (2026-12-13)
+
+- A Windows installer: every update is built on GitHub and published as a download (MemoryPalace-Setup.exe), installs without an administrator, with a Start menu entry and no console window
+
 ## 0.106 (2026-12-13)
 
 - A video sound knob on the settings machine in the entrance hall: turn it to make videos louder or softer, also while one plays

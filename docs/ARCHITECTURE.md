@@ -31,6 +31,7 @@
 | List folders to choose a library from | `browse::Browser` | `read_dir` elsewhere |
 | Work the entrance hall's console (drum, crank, lever, gauges, wing emblems) | `console::Console::frame` (returns an `Action`); built by `Console::raise` from `console::Kit` | egui windows for choosing |
 | Paint plates and gauge faces | `engrave::plate`, `engrave::gauge_face` | text drawn on screen for things in the world |
+| Ship a version to users | push to main: `.github/workflows/windows-installer.yml` builds `installer/palace.iss` and publishes release `v<version>`; the website (`site/`) links `releases/latest` | uploading installers by hand; files the exe reads from beside itself (assets go in with `include_bytes!`) |
 | Shoot fixed views for before/after pictures | `PALACE_VIEW=hall\|machine\|gallery\|closeup\|edit\|map` (map: `PALACE_MAP_SELECT=lon0,lat0,lon1,lat1`, `PALACE_MAP_YAW`, `PALACE_MAP_OPEN=1`, `PALACE_MAP_BACK`, `PALACE_MAP_PITCH`) via `tools/shoot_views.sh` | hand-placed cameras in tests |
 
 ## Modules

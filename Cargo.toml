@@ -1,6 +1,6 @@
 [package]
 name = "memory_palace"
-version = "0.106.0"
+version = "0.107.0"
 edition = "2021"
 license = "MIT"
 publish = false
@@ -9,6 +9,10 @@ description = "A memory palace built from your media folders, on the Engine"
 [[bin]]
 name = "memory_palace"
 path = "src/main.rs"
+
+[features]
+# The installed program: no console window, the app icon in the exe (build.rs).
+windowed = []
 
 [dependencies]
 engine = { git = "https://github.com/ArndRosemeier/Engine", branch = "main" }
@@ -29,6 +33,10 @@ tiny-skia = "0.11"
 # Foundation (poster.rs, video.rs), the codecs Windows already has.
 [target.'cfg(windows)'.dependencies]
 windows = { version = "0.58", features = ["Win32_Foundation", "Win32_Graphics_Gdi", "Win32_Media_MediaFoundation", "Win32_System_Com", "Win32_UI_Shell", "Win32_UI_Shell_Common"] }
+
+# The exe's icon and version (build.rs, with feature `windowed` on Windows).
+[build-dependencies]
+winresource = "0.1"
 
 [profile.dev]
 opt-level = 1
