@@ -38,6 +38,7 @@
 - `settings.rs`: the last folder, between starts.
 - `browse.rs`: the folder selector's listing (drives, the way up, subfolders; unreadable folders say why).
 - `console.rs`: the Jules Verne console in the entrance hall and the emblems over the wing doors.
+- `furnish.rs`: the entrance hall's furnishings (props from AssetGenerator `tools/props/hall.py`), placed by rules on wall runs clear of doors; their footprints are the room's obstacles.
 - `engrave.rs`: engraved brass plates and enamel gauge faces as pictures.
 - `plan.rs`: room polygons (CCW in x/z), doors, hanging, triangulation.
 - `build.rs`: room meshes (walls, dado panelling, skirting, stepped cornice, coffered ceiling, carved door surrounds, deep gilt frames, mats, wall sconces), finishes and texture layers.

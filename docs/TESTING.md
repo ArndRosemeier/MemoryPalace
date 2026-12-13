@@ -139,3 +139,11 @@ See the landing sections below.
 - Verify `PALACE_VIEW=hall` (own synthetic test folder, 38 pictures): passed; the console stands in the hall, drum plates show the folders beside the library, gauges read.
 - Verify `PALACE_DEMO=1`, 1500 frames: passed (checks: the name drum turns, eye finite, visitor inside a room). The demo now walks round the desk, into the Folders hall and on to a gallery; 1500 frames end in phase 2 (it needs more frames for the edit steps now that a hall lies between).
 - Not run: PALACE_ZFIGHT scan with the console; Arnd's library.
+
+## Landing 9 (easier console, furnished entrance hall), 2026-12-13
+
+- `cargo test --release`: 39 pass (new: `furnish::tests::a_run_is_filled_without_overlap_and_centred`); clippy clean; `cargo fmt`.
+- Verify `PALACE_VIEW=hall` and `PALACE_VIEW=hallwide` (synthetic test folder): passed; looked at both shots beside refs/hall2/view1.
+- Verify `PALACE_DEMO=1`, 1800 frames: passed, all 8 checks (name drum turns, close look at full resolution, nook, wall push, ceiling, lamps within 256, eye finite, inside a room). Before the full-size threshold fix the close-look check failed (a 4:3 picture filled 619 px of 720, under the old fixed 650).
+- Not run: PALACE_ZFIGHT scan of the furnished hall; Arnd's library.
+

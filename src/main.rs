@@ -14,6 +14,7 @@ mod corridor;
 mod edit;
 mod editor;
 mod engrave;
+mod furnish;
 mod hud;
 mod images;
 mod index;
@@ -124,6 +125,8 @@ struct App {
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum View {
     Hall,
+    /// The entrance hall from one corner across to the other, the ceiling in view.
+    HallWide,
     Gallery,
     Closeup,
     Edit,
@@ -134,11 +137,12 @@ fn view_from_env() -> EngineResult<Option<View>> {
     match std::env::var("PALACE_VIEW").ok().as_deref() {
         None | Some("") => Ok(None),
         Some("hall") => Ok(Some(View::Hall)),
+        Some("hallwide") => Ok(Some(View::HallWide)),
         Some("gallery") => Ok(Some(View::Gallery)),
         Some("closeup") => Ok(Some(View::Closeup)),
         Some("edit") => Ok(Some(View::Edit)),
         Some("title") => Ok(Some(View::Title)),
-        Some(other) => Err(EngineError::InvalidValue(format!("PALACE_VIEW={other:?}: use hall, gallery, closeup, edit or title"))),
+        Some(other) => Err(EngineError::InvalidValue(format!("PALACE_VIEW={other:?}: use hall, hallwide, gallery, closeup, edit or title"))),
     }
 }
 
@@ -573,6 +577,16 @@ fn stage_view(world: &mut World, frame: &Frame, palace: &mut Palace, walker: &mu
     if view == View::Hall {
         *walker = start_pose(palace);
         walker.turn(32.0, 5.0);
+        return Ok(());
+    }
+    if view == View::HallWide {
+        let room = &palace.rooms[&Tree::ROOT];
+        let (lo, hi) = room.plan.floor.iter().fold((Vec2::splat(f32::MAX), Vec2::splat(f32::MIN)), |(lo, hi), p| (lo.min(*p), hi.max(*p)));
+        let size = hi - lo;
+        let feet = room.origin + Vec3::new(lo.x + size.x * 0.12, 0.0, lo.y + size.y * 0.12);
+        let aim = room.origin + Vec3::new(hi.x - size.x * 0.25, 0.0, hi.y);
+        *walker = Walker::new(feet, palace::yaw_of(aim - feet));
+        walker.turn(0.0, 12.0);
         return Ok(());
     }
     // The fullest gallery, seen along its long wall from near one end.

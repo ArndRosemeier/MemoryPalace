@@ -4,6 +4,7 @@ One screen, overwritten in place.
 
 ## Now
 
+- 2026-12-13: the console made easier (tooltips, a crank each way, the facing plate lit) and the entrance hall furnished as a scientist's hall after new references (refs/hall2): shelves, cabinet, orrery, globe, telescope, palms, reading chair, maps, wheels, pipes, chandelier. Next: the Places wing (ledger 28).
 - 2026-12-13: the entrance hall's Jules Verne console (name drum, crank, lever, gauges), wings for Folders and Months with emblems over their doors, no folder dialog (last folder remembered). Next: the Places wing (map hall, wheel zoom, obelisk doors), see ledger 28.
 
 - 2026-12-13: Arnd's test round: walking twice as fast, room names as gilt 3D capitals, the lamp

@@ -49,6 +49,12 @@ impl Look {
     /// The look a room starts with: halls in pale limestone, galleries in
     /// one of the deep gallery colours, chosen by the room's key so a room
     /// keeps its colour and neighbours differ.
+    /// The entrance hall's: warm sandstone under a dark oak ceiling, after
+    /// the scientist's-hall reference pictures (refs/hall2).
+    pub fn entrance() -> Look {
+        Look { walls: "Sandstone".into(), floor: "Cream marble".into(), ceiling: "Dark oak".into() }
+    }
+
     pub fn for_room(key: &str, hall: bool) -> Look {
         if hall {
             return Look { walls: "Limestone".into(), floor: "Cream marble".into(), ceiling: "White plaster".into() };
