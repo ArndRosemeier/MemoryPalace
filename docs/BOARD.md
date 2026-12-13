@@ -4,6 +4,7 @@ One screen, overwritten in place.
 
 ## Now
 
+- 2026-12-13: the Places wing: a round map hall, wheel zoom round the feet, obelisk doors named after towns that open into their galleries. Waiting for Arnd to try it.
 - 2026-12-13: the Months wing is a hall of years, each opening into its months (up to 12 doors, empty months left out). Places wing next (ledger 28).
 - 2026-12-13: second test round: door plates in raised gilt letters, room names always on the
   wall in view, mats as rings (light cones through doors), and two Engine fixes (PR #396): no

@@ -28,14 +28,18 @@
 | List folders to choose a library from | `browse::Browser` | `read_dir` elsewhere |
 | Work the entrance hall's console (drum, crank, lever, gauges, wing emblems) | `console::Console::frame` (returns an `Action`); built by `Console::raise` from `console::Kit` | egui windows for choosing |
 | Paint plates and gauge faces | `engrave::plate`, `engrave::gauge_face` | text drawn on screen for things in the world |
-| Shoot fixed views for before/after pictures | `PALACE_VIEW=hall\|gallery\|closeup\|edit` via `tools/shoot_views.sh` | hand-placed cameras in tests |
+| Shoot fixed views for before/after pictures | `PALACE_VIEW=hall\|gallery\|closeup\|edit\|map` (map: `PALACE_MAP_ZOOM`, `PALACE_MAP_OPEN=1`, `PALACE_MAP_BACK`, `PALACE_MAP_PITCH`) via `tools/shoot_views.sh` | hand-placed cameras in tests |
 
 ## Modules
 
 - `main.rs`: stages (first-visit loading walk, walking), fades, walking input, HUD, demo script (walk, then a scripted edit).
 - `library.rs`: media kinds, scan (walkdir, parallel header reads, Live Photo pairing), EXIF.
 - `index.rs`: SQLite index (rusqlite, WAL), cache folder location.
-- `layout.rs`: grouping into a tree: one wing per `Sort` (Folders, Months) off the entrance hall, halls and galleries below; Months is a hall of years, each with its month galleries.
+- `layout.rs`: grouping into a tree: one wing per `Sort` (Folders, Months, Places) off the entrance hall, halls and galleries below; Months is a hall of years, each with its month galleries.
+- `geo.rs`: Web Mercator, the map view (centre, zoom about the feet) and the map hall's doors: pictures gathered by fixed nested cells, finer when zoomed in.
+- `worldmap.rs`: the map floor painted with tiny-skia from Natural Earth (`assets/map/world.bin`): lapis sea, cream land, brass coasts, lakes, rivers, graticule, stone weathering; the brass compass rim.
+- `places.rs`: town names for the map doors (Natural Earth populated places, `assets/map/places.bin`): each picture is pinned to the most prominent town within 60 km.
+- `maproom.rs`: the Places map hall: floor disc painted in the background, wheel zoom, obelisk doors that rise and sink, a door that swings open into a gallery made for it (`Palace::open_side`), lamps over the map.
 - `settings.rs`: the last folder, between starts.
 - `browse.rs`: the folder selector's listing (drives, the way up, subfolders; unreadable folders say why).
 - `console.rs`: the Jules Verne console in the entrance hall and the emblems over the wing doors.

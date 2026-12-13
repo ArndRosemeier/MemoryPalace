@@ -40,7 +40,7 @@ impl Picture {
 }
 
 /// Smooth value noise in 0..1 (bilinear over hashed lattice points).
-fn noise(x: f32, y: f32, seed: u32) -> f32 {
+pub(crate) fn noise(x: f32, y: f32, seed: u32) -> f32 {
     let (x0, y0) = (x.floor(), y.floor());
     let (fx, fy) = (x - x0, y - y0);
     let h = |i: i32, j: i32| (hash2i(seed, i, j) & 0xffff) as f32 / 65535.0;
@@ -52,7 +52,7 @@ fn noise(x: f32, y: f32, seed: u32) -> f32 {
     a + (b - a) * sy
 }
 
-fn fbm(x: f32, y: f32, seed: u32) -> f32 {
+pub(crate) fn fbm(x: f32, y: f32, seed: u32) -> f32 {
     (noise(x, y, seed) * 0.55 + noise(x * 2.1, y * 2.1, seed + 1) * 0.3 + noise(x * 4.3, y * 4.3, seed + 2) * 0.15).clamp(0.0, 1.0)
 }
 

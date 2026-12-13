@@ -15,6 +15,7 @@ mod edit;
 mod editor;
 mod engrave;
 mod furnish;
+mod geo;
 mod hud;
 mod images;
 mod index;
@@ -22,10 +23,13 @@ mod layout;
 mod lettering;
 mod library;
 mod loader;
+mod maproom;
 mod palace;
+mod places;
 mod plan;
 mod settings;
 mod walker;
+mod worldmap;
 
 use corridor::Corridor;
 use engine::egui;
@@ -97,6 +101,8 @@ struct App {
     /// is taken down when the visitor walks far off and built again,
     /// maybe in another place, and the console must follow it.
     console_hall: Option<Vec3>,
+    /// The Places wing's map hall (floor map, zoom, obelisk doors).
+    map: maproom::MapRoom,
     /// A folder the console asked to open, waiting for the fade to black.
     opening: Option<PathBuf>,
     settings: settings::Settings,
@@ -140,6 +146,9 @@ enum View {
     /// PALACE_SWEEP=turn they stand on its plane and turn: a black frame
     /// in the shots is a doorway bug.
     Door,
+    /// In the Places map hall, a few metres south of its middle, looking
+    /// north and down over the map (PALACE_MAP_ZOOM sets the zoom).
+    Map,
 }
 
 fn view_from_env() -> EngineResult<Option<View>> {
@@ -152,7 +161,8 @@ fn view_from_env() -> EngineResult<Option<View>> {
         Some("edit") => Ok(Some(View::Edit)),
         Some("title") => Ok(Some(View::Title)),
         Some("door") => Ok(Some(View::Door)),
-        Some(other) => Err(EngineError::InvalidValue(format!("PALACE_VIEW={other:?}: use hall, hallwide, gallery, closeup, edit, title or door"))),
+        Some("map") => Ok(Some(View::Map)),
+        Some(other) => Err(EngineError::InvalidValue(format!("PALACE_VIEW={other:?}: use hall, hallwide, gallery, closeup, edit, title, door or map"))),
     }
 }
 
@@ -170,6 +180,7 @@ fn main() -> EngineResult<()> {
         cache,
         console: None,
         kit: console::Kit::load()?,
+        map: maproom::MapRoom::new()?,
         console_hall: None,
         opening: None,
         settings,
@@ -272,6 +283,7 @@ impl App {
     /// the palace and console, remember the folder, and open it.
     fn switch_to(&mut self, world: &mut World, palace: &mut Palace, folder: PathBuf) -> EngineResult<Stage> {
         palace.clear(world);
+        self.map.clear(world);
         if let Some(mut c) = self.console.take() {
             c.clear(world);
         }
@@ -290,8 +302,8 @@ impl App {
         if let Some(mut c) = self.console.take() {
             c.clear(world);
         }
-        self.console = Some(console::Console::raise(world, &self.kit, palace, self.root.as_deref())?);
         self.console_hall = palace.rooms.get(&Tree::ROOT).map(|r| r.origin);
+        self.console = Some(console::Console::raise(world, &self.kit, palace, self.root.as_deref())?);
         Ok(())
     }
 
@@ -312,6 +324,8 @@ impl App {
         let mut palace = Box::new(Palace::new(lib, self.cache.clone(), self.props.clone()));
         palace.ensure_around(world, Tree::ROOT)?;
         self.raise_console(world, &palace)?;
+        self.map.clear(world);
+        self.map.set_points(&palace);
         let walker = self.start_pose(&palace);
         let demo = self.demo.then(Demo::default);
         Ok(Stage::Walking { palace, walker, rescan, pending: None, demo })
@@ -386,6 +400,8 @@ impl App {
                     *palace = Palace::new(lib, self.cache.clone(), self.props.clone());
                     palace.ensure_around(world, Tree::ROOT)?;
                     self.raise_console(world, palace)?;
+                    self.map.clear(world);
+                    self.map.set_points(palace);
                     *walker = self.start_pose(palace);
                 }
             }
@@ -427,7 +443,13 @@ impl App {
                 _ => walker.walk(Vec3::ZERO, 0.0, frame.dt, &[]),
             }
         } else {
-            let desk = if palace.current == Tree::ROOT { self.console.as_ref().map(|c| c.walls()).unwrap_or_default() } else { Vec::new() };
+            let desk = if palace.current == Tree::ROOT {
+                self.console.as_ref().map(|c| c.walls()).unwrap_or_default()
+            } else if palace.is_map_hall(palace.current) {
+                self.map.solids()
+            } else {
+                Vec::new()
+            };
             match demo {
                 Some(d) => d.drive(world, frame, palace, walker, &mut self.editor, self.console.as_mut())?,
                 None => drive(world, frame, palace, walker, self.editor.on, &desk),
@@ -457,6 +479,9 @@ impl App {
         let focal_px = frame.height as f32 * 0.5 / (FOV.to_radians() * 0.5).tan();
         palace.update_pictures(world, eye, focal_px, demo.is_some() || self.view.is_some())?;
         self.editor.frame(world, frame, palace, walker.feet, eye)?;
+        // The map hall: zoom, obelisks, their doors.
+        let map_free = !self.editor.on && !walker.focused() && self.fade.is_none();
+        self.map.frame(world, frame, palace, walker.feet, map_free)?;
         // The console works only in the entrance hall, and not while shaping it.
         if let Some(c) = self.console.as_mut() {
             let free = palace.current == Tree::ROOT && !self.editor.on && !walker.focused() && self.fade.is_none();
@@ -612,6 +637,21 @@ fn stage_view(world: &mut World, frame: &Frame, palace: &mut Palace, walker: &mu
             let back = if std::env::var("PALACE_SWEEP").as_deref() == Ok("turn") { 0.03 } else { 0.5 };
             *walker = Walker::new(d.at + d.normal * back, palace::yaw_of(-d.normal));
         }
+        return Ok(());
+    }
+    if view == View::Map {
+        let Some(node) = (0..palace.tree.nodes.len()).find(|&n| palace.is_map_hall(n)) else {
+            return Err(EngineError::InvalidValue("PALACE_VIEW=map: the library has no Places wing".into()));
+        };
+        palace.ensure_around(world, node)?;
+        let room = &palace.rooms[&node];
+        let (lo, hi) = room.plan.floor.iter().fold((Vec2::splat(f32::MAX), Vec2::splat(f32::MIN)), |(lo, hi), p| (lo.min(*p), hi.max(*p)));
+        let c = (lo + hi) * 0.5;
+        // PALACE_MAP_BACK: how far south of the middle (default 11.5 m).
+        let back: f32 = std::env::var("PALACE_MAP_BACK").ok().and_then(|v| v.parse().ok()).unwrap_or(11.5);
+        let feet = room.origin + Vec3::new(c.x, 0.0, c.y - back);
+        *walker = Walker::new(feet, 0.0);
+        walker.turn(0.0, std::env::var("PALACE_MAP_PITCH").ok().and_then(|v| v.parse().ok()).unwrap_or(-22.0));
         return Ok(());
     }
     if view == View::HallWide {

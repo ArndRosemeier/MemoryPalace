@@ -24,6 +24,11 @@
 | `plan::tests::triangulates_an_l_shape` | floors of any polygon |
 | `walker::tests::walls_stop_the_walker` | the visitor cannot walk through walls |
 | `library::tests::*` | kinds by extension, date maths |
+| `geo::tests::*` | projection, zoom about the feet, a continent is one door zoomed out and splits zoomed in, same zoom same doors |
+| `worldmap::tests::*` | the packed map loads; a painting has sea and land |
+| `places::tests::pictures_take_the_name_of_the_town_they_were_taken_in` | doors are named after towns, not the open sea |
+| `maproom::tests::the_start_view_holds_every_place` | the map starts over all the pictures |
+| `plan::tests::the_round_hall_holds_its_doors_and_is_counter_clockwise` | the map hall's shape |
 
 ## Verify run (slow, by hand)
 
@@ -163,3 +168,11 @@ See the landing sections below.
   to stay under 100 ms each.
 - `plan::title_everywhere::every_planned_room_gets_a_title` (ignored, `--include-ignored`): every
   planned room has its name on the wall in view on arriving.
+
+## Landing 10 (Months by year, Places map hall), 2026-12-13
+
+- Months: `layout::tests::a_year_hall_has_a_door_for_each_month_with_pictures`, `many_years_split_into_decades`.
+- Places, own synthetic folder `/tmp/geomedia` (79 JPEGs with EXIF GPS round 12 cities, 3 without): `PALACE_VIEW=map` passed with 4 doors
+  (Reykjavík, Porto and 7 more; Cape Town; Tokyo; Sydney); `PALACE_MAP_OPEN=1` shows the Cape Town gallery through the open door;
+  `PALACE_MAP_ZOOM=2` zooms round the feet (one door left in reach). `PALACE_ZFIGHT=1` on `map` and `hall`: 0 fighting pairs.
+- Not run: a walk through an obelisk door in a verify run (by hand on Arnd's PC), the 1800-frame demo.

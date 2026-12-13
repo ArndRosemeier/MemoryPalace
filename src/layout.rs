@@ -26,16 +26,20 @@ pub enum Sort {
     Folder,
     /// Galleries by the month a picture was taken (or its file was made).
     Month,
+    /// Where it was taken: the map hall (`maproom.rs`) makes doors from the
+    /// GPS points; pictures with no place hang behind a wall door.
+    Place,
 }
 
 impl Sort {
     /// Every wing, in the order of the doors in the entrance hall.
-    pub const ALL: [Sort; 2] = [Sort::Folder, Sort::Month];
+    pub const ALL: [Sort; 3] = [Sort::Folder, Sort::Month, Sort::Place];
 
     pub fn hall_name(self) -> &'static str {
         match self {
             Sort::Folder => "Folders",
             Sort::Month => "Months",
+            Sort::Place => "Places",
         }
     }
 }
@@ -90,6 +94,7 @@ pub fn build(lib: &Library) -> Tree {
                 attach(&mut tree, hall, years, lib, 0, sort);
                 continue;
             }
+            Sort::Place => no_place(lib),
         };
         let leaves: Vec<usize> = groups.into_iter().map(|g| add_gallery(&mut tree, g, sort)).collect();
         attach(&mut tree, hall, leaves, lib, 0, sort);
@@ -130,6 +135,15 @@ fn by_year(tree: &mut Tree, lib: &Library) -> Vec<usize> {
         years.push(hall);
     }
     years
+}
+
+/// The pictures with no GPS position: one gallery (continued as needed).
+fn no_place(lib: &Library) -> Vec<Group> {
+    let items: Vec<usize> = (0..lib.media.len()).filter(|&i| lib.media[i].gps.is_none()).collect();
+    if items.is_empty() {
+        return Vec::new();
+    }
+    vec![make_group(lib, "Unknown places".into(), items)]
 }
 
 /// Galleries by folder; media lying directly in the root are grouped by
@@ -276,7 +290,8 @@ mod tests {
     #[test]
     fn the_entrance_hall_opens_into_one_wing_per_sorting() {
         let t = build(&lib(&[("a/1.jpg", 2010, 1)]));
-        assert_eq!(names(&t, 0), ["Folders", "Months"]);
+        assert_eq!(names(&t, 0), ["Folders", "Months", "Places"]);
+        assert_eq!(names(&t, wing(&t, Sort::Place)), ["Unknown places"], "a picture with no GPS hangs behind a wall door");
         assert!(!t.nodes[wing(&t, Sort::Folder)].keyed && t.nodes[wing(&t, Sort::Month)].keyed);
         assert!(build(&lib(&[])).nodes.len() == 1, "an empty library is just the hall");
     }

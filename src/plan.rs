@@ -210,6 +210,39 @@ pub fn plan_room(needs: &Needs) -> Plan {
     panic!("no room up to {w:.0} m fits {} pictures and {} doors (planner bug)", sizes.len(), doors)
 }
 
+/// The map hall of the Places wing: a round hall (16 sides) for the
+/// floor map and its obelisk doors, the back door on edge 0 and the wall
+/// doors (pictures with no place) round the far side.
+pub fn round_hall(child_doors: usize, has_back_door: bool) -> Plan {
+    const SIDES: usize = 16;
+    let r = MAP_HALL_R / (std::f32::consts::PI / SIDES as f32).cos();
+    let floor: Vec<Vec2> = (0..SIDES)
+        .map(|k| {
+            let a = -std::f32::consts::FRAC_PI_2 - std::f32::consts::PI / SIDES as f32 + k as f32 * std::f32::consts::TAU / SIDES as f32;
+            Vec2::new(a.cos() * r, a.sin() * r)
+        })
+        .collect();
+    let mut plan = Plan { floor, height: MAP_HALL_HEIGHT, doors: vec![], hung: vec![] };
+    let mid = plan.edge_len(0) * 0.5;
+    if has_back_door {
+        plan.doors.push(Door { edge: 0, at: mid });
+    }
+    // The far side first, then out from it both ways.
+    let mut edges = vec![SIDES / 2];
+    for k in 1..SIDES / 2 {
+        edges.push(SIDES / 2 + k);
+        edges.push(SIDES / 2 - k);
+    }
+    for &e in edges.iter().take(child_doors.min(SIDES - 1)) {
+        plan.doors.push(Door { edge: e, at: mid });
+    }
+    plan
+}
+
+/// The map hall's inner radius (to the middle of its walls) and height.
+pub const MAP_HALL_R: f32 = 14.0;
+pub const MAP_HALL_HEIGHT: f32 = 9.0;
+
 /// Hang pictures on a given floor, height and doors (a room the visitor
 /// shaped): one row if they fit, else two rows if the room is high enough.
 /// `Err` says why they do not fit.
@@ -396,6 +429,15 @@ pub fn triangulate(poly: &[Vec2]) -> Vec<[usize; 3]> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_round_hall_holds_its_doors_and_is_counter_clockwise() {
+        let p = round_hall(3, true);
+        assert_eq!(p.doors.len(), 4);
+        let area: f32 = (0..p.floor.len()).map(|i| p.floor[i].perp_dot(p.floor[(i + 1) % p.floor.len()])).sum::<f32>() * 0.5;
+        assert!(area > 600.0, "area {area}");
+        assert!(p.edge_len(0) >= DOOR_SPACE + 2.0 * CORNER);
+    }
 
     #[test]
     fn the_biggest_room_fits_its_grid_cell() {

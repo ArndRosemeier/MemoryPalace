@@ -34,6 +34,14 @@ const LIGHT_FADE: f32 = 0.8;
 /// Pictures shown at full resolution at once.
 const MAX_FULL: usize = 4;
 
+/// A door standing free in a room (the map hall's open obelisk).
+struct SideDoor {
+    hall: usize,
+    gallery: usize,
+    at: Vec3,
+    normal: Vec3,
+}
+
 pub struct Door {
     /// The room this door opens into.
     pub target: usize,
@@ -139,6 +147,9 @@ pub struct Palace {
     pub notice: Option<String>,
     /// Lamps switched on now (verify report; under `LAMP_BUDGET`).
     pub lamps_on: usize,
+    /// The open free-standing door of the map hall, if any.
+    side: Option<SideDoor>,
+    side_slot: Option<usize>,
 }
 
 #[derive(Default, Clone, Copy, serde::Serialize)]
@@ -175,6 +186,8 @@ impl Palace {
             db,
             notice,
             lamps_on: 0,
+            side: None,
+            side_slot: None,
             props,
             lib,
             tree,
@@ -190,6 +203,66 @@ impl Palace {
         &self.tree.nodes[id]
     }
 
+    /// The Places wing's hall: the round hall with the floor map.
+    pub fn is_map_hall(&self, node: usize) -> bool {
+        let n = &self.tree.nodes[node];
+        n.wing == Some(crate::layout::Sort::Place) && n.parent == Some(Tree::ROOT)
+    }
+
+    /// Open a free-standing door (an obelisk of the map hall) into a
+    /// gallery of `items`, made for it: the door stands at `at` (floor,
+    /// world) facing `normal`, the gallery is built and the portal linked.
+    /// One such door at a time; an earlier one closes. Returns the gallery.
+    pub fn open_side(&mut self, world: &mut World, hall: usize, name: String, items: Vec<usize>, at: Vec3, normal: Vec3) -> EngineResult<usize> {
+        self.close_side(world);
+        let node = Node { name, wing: Some(crate::layout::Sort::Place), keyed: true, children: vec![], items, parent: Some(hall) };
+        // Reuse the slot of the last free-standing door's gallery.
+        let gallery = match self.side_slot {
+            Some(g) => {
+                self.tree.nodes[g] = node;
+                g
+            }
+            None => {
+                self.tree.nodes.push(node);
+                self.tree.nodes.len() - 1
+            }
+        };
+        self.side_slot = Some(gallery);
+        self.side = Some(SideDoor { hall, gallery, at, normal });
+        if let Some(room) = self.rooms.get_mut(&hall) {
+            room.doors.push(Door { target: gallery, at, normal, opening: None, veil: None, portal: None });
+            let around = room.cell;
+            let cell = self.free_cell(around);
+            self.raise(world, gallery, cell)?;
+            self.link_all(world)?;
+            self.relight(world, false)?;
+        }
+        Ok(gallery)
+    }
+
+    /// Close the free-standing door again (its gallery comes down) unless
+    /// the visitor stands in that gallery. Returns whether it is closed.
+    pub fn close_side(&mut self, world: &mut World) -> bool {
+        let Some(s) = self.side.take() else { return true };
+        if self.current == s.gallery {
+            self.side = Some(s);
+            return false;
+        }
+        self.take_down(world, s.gallery, false);
+        if let Some(room) = self.rooms.get_mut(&s.hall) {
+            if let Some(k) = room.doors.iter().position(|d| d.target == s.gallery) {
+                let d = room.doors.remove(k);
+                if let Some(p) = d.portal {
+                    let _ = world.destroy_portal(p);
+                }
+                for e in [d.opening, d.veil].into_iter().flatten() {
+                    world.despawn(e);
+                }
+            }
+        }
+        true
+    }
+
     /// The doors of a room in plan order: back door first, then children.
     fn targets(&self, node: usize) -> Vec<usize> {
         let n = &self.tree.nodes[node];
@@ -202,6 +275,11 @@ impl Palace {
         self.current = center;
         let mut wanted: Vec<usize> = vec![center];
         wanted.extend(self.targets(center));
+        if let Some(s) = &self.side {
+            if s.hall == center {
+                wanted.push(s.gallery);
+            }
+        }
         let keep: HashSet<usize> = wanted.iter().copied().collect();
         let gone: Vec<usize> = self.rooms.keys().copied().filter(|k| !keep.contains(k)).collect();
         for g in gone {
@@ -337,6 +415,9 @@ impl Palace {
 
     fn planned(&self, node: usize) -> Plan {
         let n = &self.tree.nodes[node];
+        if self.is_map_hall(node) {
+            return plan::round_hall(n.children.len(), n.parent.is_some());
+        }
         let mut plan = plan::plan_room(&Needs { aspects: &self.aspects(node), child_doors: n.children.len(), has_back_door: n.parent.is_some() });
         if node == Tree::ROOT {
             // A cosier hall than the others, as in its reference (refs/hall2).
@@ -469,6 +550,10 @@ impl Palace {
             entities.push(plate);
             doors.push(door);
         }
+        // The map hall's open free-standing door (it has no place in the plan).
+        if let Some(s) = self.side.as_ref().filter(|s| s.hall == node) {
+            doors.push(Door { target: s.gallery, at: s.at, normal: s.normal, opening: None, veil: None, portal: None });
+        }
         let mut pictures = Vec::new();
         for hg in &plan.hung {
             let media = n.items[hg.slot];
@@ -598,6 +683,9 @@ impl Palace {
     /// A rug down the middle of the room: a runner under the benches in a
     /// gallery, a big carpet in a hall. Only where it lies clear of walls.
     fn lay_rug(&self, world: &mut World, plan: &Plan, origin: Vec3, node: usize, entities: &mut Vec<EntityId>) -> EngineResult<()> {
+        if self.is_map_hall(node) {
+            return Ok(()); // the map is the floor there
+        }
         let (lo, hi) = bounds(plan);
         let size = hi - lo;
         let c = (lo + hi) * 0.5;

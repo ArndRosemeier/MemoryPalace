@@ -61,6 +61,7 @@ static CRANK_GLB: &[u8] = include_bytes!("../assets/props/prop_console_crank.glb
 static LEVER_GLB: &[u8] = include_bytes!("../assets/props/prop_console_lever.glb");
 static EMBLEM_FOLDER: &[u8] = include_bytes!("../assets/props/prop_emblem_folder.glb");
 static EMBLEM_MONTH: &[u8] = include_bytes!("../assets/props/prop_emblem_month.glb");
+static EMBLEM_GLOBE: &[u8] = include_bytes!("../assets/props/prop_emblem_globe.glb");
 static CLICK: &[u8] = include_bytes!("../assets/sounds/click.mp3");
 static CLUNK: &[u8] = include_bytes!("../assets/sounds/clunk.mp3");
 static WHIRR: &[u8] = include_bytes!("../assets/sounds/whirr.mp3");
@@ -73,6 +74,7 @@ pub struct Kit {
     lever: ModelScene,
     folder: ModelScene,
     month: ModelScene,
+    globe: ModelScene,
     faces: [Mesh; 2],
     click: Sound,
     clunk: Sound,
@@ -107,6 +109,7 @@ impl Kit {
             lever: Model::load_scene_bytes(LEVER_GLB)?,
             folder: Model::load_scene_bytes(EMBLEM_FOLDER)?,
             month: Model::load_scene_bytes(EMBLEM_MONTH)?,
+            globe: Model::load_scene_bytes(EMBLEM_GLOBE)?,
             faces: [face_mesh(engrave::Dial::Pictures)?, face_mesh(engrave::Dial::Search)?],
             click: Sound::from_bytes(CLICK)?,
             clunk: Sound::from_bytes(CLUNK)?,
@@ -263,13 +266,15 @@ impl Console {
         Ok(con)
     }
 
-    /// A filing cabinet over the door to the folders, a calendar over the months.
+    /// A filing cabinet over the door to the folders, a calendar over the
+    /// months, a globe over the places.
     fn raise_emblems(&mut self, world: &mut World, kit: &Kit, palace: &Palace) -> EngineResult<()> {
         let room = &palace.rooms[&Tree::ROOT];
         for d in &room.doors {
             let model = match palace.node(d.target).wing {
                 Some(Sort::Folder) => &kit.folder,
                 Some(Sort::Month) => &kit.month,
+                Some(Sort::Place) => &kit.globe,
                 None => continue,
             };
             // On a bracket shelf on the wall, over the door's name plate.
