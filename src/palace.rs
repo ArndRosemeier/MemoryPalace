@@ -1409,6 +1409,11 @@ fn bounds(plan: &Plan) -> (Vec2, Vec2) {
     plan.floor.iter().fold((Vec2::splat(f32::MAX), Vec2::splat(f32::MIN)), |(lo, hi), p| (lo.min(*p), hi.max(*p)))
 }
 
+/// PALACE_TIMING=1: print how long building rooms takes.
+fn timing() -> bool {
+    engine::env::flag("PALACE_TIMING", false)
+}
+
 #[cfg(test)]
 mod rug_tests {
     use super::rug_layout;
@@ -1426,9 +1431,4 @@ mod rug_tests {
         }
         assert!(rug_layout(30.0, 4.0, false, 1.8).is_empty());
     }
-}
-
-/// PALACE_TIMING=1: print how long building rooms takes.
-fn timing() -> bool {
-    engine::env::flag("PALACE_TIMING", false)
 }

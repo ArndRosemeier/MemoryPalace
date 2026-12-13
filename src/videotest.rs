@@ -64,7 +64,7 @@ fn one(path: &Path, out: &Path, stem: &str, rep: &mut String) {
         let tag = if with_sound { "with sound" } else { "sound unplayed" };
         match crate::video::Player::open(path, turn) {
             Ok((mut player, mut sound)) => {
-                let rate = sound.as_ref().map(|s| engine::audio::LiveSound::rate(s));
+                let rate = sound.as_ref().map(engine::audio::LiveSound::rate);
                 let _ = writeln!(rep, "  player ({tag}): {}x{} sound {}", player.width, player.height, rate.map_or("none".to_string(), |r| format!("{r} Hz")));
                 let (mut shown, mut saved, mut last_t) = (0, 0, String::new());
                 let mut buf = vec![0f32; 2 * (rate.unwrap_or(48000) as usize / 60)];
