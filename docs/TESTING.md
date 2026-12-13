@@ -196,4 +196,7 @@ See the landing sections below.
 - Not run here: decoding and sound (Windows only). To try on Windows:
   `PALACE_VIEW=video PALACE_VIDEO_PLAY=1`, or click a video.
 - Engine PR #401 (0.320): `game_textures_update_in_place_and_free_cleanly`, CI green.
+- Video fix (garbled frames): `video::tests` (studio range white, black, BT.709 red, P010 white,
+  short buffers refused); a P010 and an NV12 dump of an iPhone HLG frame (ffmpeg) through
+  `yuv_to_rgba` look like ffmpeg's own frame, turned upright.
 

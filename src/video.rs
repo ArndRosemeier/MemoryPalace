@@ -168,6 +168,22 @@ impl Drop for Player {
     }
 }
 
+/// The video's first frame, upright: its poster when the system has none.
+pub fn first_frame(path: &Path, turn: u8) -> Result<image::RgbaImage, String> {
+    let shared = Arc::new(Shared::default());
+    let (tx, rx) = mpsc::sync_channel(1);
+    let (w, h) = imp::start_frames(path, turn, tx, shared.clone())?;
+    let got = rx.recv_timeout(std::time::Duration::from_secs(10));
+    shared.stop.store(true, Ordering::Relaxed);
+    drop(rx);
+    match got {
+        Ok(Msg::Frame(f)) => image::RgbaImage::from_raw(w, h, f.rgba).ok_or_else(|| "the first frame has a wrong size".into()),
+        Ok(Msg::Failed(e)) => Err(e),
+        Ok(Msg::End) => Err("the video has no frames".into()),
+        Err(_) => Err("the video's first frame did not come in time".into()),
+    }
+}
+
 #[cfg_attr(not(windows), allow(dead_code))] // used by the Windows decoder
 /// How many times to halve a `w` x `h` frame to fit [`MAX_SIDE`].
 pub fn shrink_steps(w: u32, h: u32) -> u32 {
@@ -189,42 +205,88 @@ pub fn out_size(w: u32, h: u32, turn: u8, steps: u32) -> (u32, u32) {
     }
 }
 
+/// How a decoder's YUV frame is laid out and coded.
 #[cfg_attr(not(windows), allow(dead_code))] // used by the Windows decoder
-/// Top-down BGRX rows (as Windows decodes them) to upright RGBA: halved
-/// `steps` times (box filter), then turned `turn` quarter turns clockwise.
-pub fn convert(bgrx: &[u8], w: u32, h: u32, turn: u8, steps: u32) -> Vec<u8> {
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Yuv {
+    /// P010 (10 bits in the top of 16) instead of NV12 (8 bits).
+    pub ten_bit: bool,
+    /// Colour matrix: BT.709 unless one of these.
+    pub bt601: bool,
+    pub bt2020: bool,
+    /// 0..255 instead of studio range (16..235).
+    pub full_range: bool,
+}
+
+/// A decoded NV12 or P010 frame to upright RGBA: `buf` holds the luma
+/// rows (`pitch` bytes apart, `coded_h` of them), then the half-height
+/// chroma rows; the picture is `w` x `h` at the top left. Shrunk `steps`
+/// times (by picking), then turned `turn` quarter turns clockwise. `None`
+/// when `buf` is too short for that layout.
+#[cfg_attr(not(windows), allow(dead_code))] // used by the Windows decoder
+#[allow(clippy::too_many_arguments)]
+pub fn yuv_to_rgba(buf: &[u8], pitch: usize, coded_h: usize, w: u32, h: u32, f: Yuv, turn: u8, steps: u32) -> Option<Vec<u8>> {
     let (w, h) = (w as usize, h as usize);
+    let bps = if f.ten_bit { 2 } else { 1 };
+    if w * bps > pitch || h > coded_h || buf.len() < pitch * coded_h + pitch * h.div_ceil(2) {
+        return None;
+    }
+    let (kr, kb) = if f.bt2020 {
+        (0.2627, 0.0593)
+    } else if f.bt601 {
+        (0.299, 0.114)
+    } else {
+        (0.2126, 0.0722)
+    };
+    let max = if f.ten_bit { 1023.0 } else { 255.0 };
+    // Ten-bit studio levels are the eight-bit ones times four (64..940).
+    let scale = if f.ten_bit { 4.0 } else { 1.0 };
+    // Studio range: luma 16..235 and chroma 16..240 (scaled for 10 bit).
+    let (y0, ys, cs) = if f.full_range { (0.0, 1.0 / max, 1.0 / max) } else { (16.0 * scale, 1.0 / (219.0 * scale), 1.0 / (224.0 * scale)) };
+    let c0 = 128.0 * scale;
+    let sample = |at: usize| -> f32 {
+        if f.ten_bit {
+            (u16::from_le_bytes([buf[at], buf[at + 1]]) >> 6) as f32
+        } else {
+            buf[at] as f32
+        }
+    };
+    let uv = pitch * coded_h;
     let k = 1usize << steps;
     let (sw, sh) = ((w / k).max(1), (h / k).max(1));
-    let mut small = vec![0u8; sw * sh * 4];
-    for y in 0..sh {
-        for x in 0..sw {
-            let mut acc = [0u32; 3];
-            for dy in 0..k.min(h) {
-                let row = ((y * k + dy).min(h - 1)) * w;
-                for dx in 0..k.min(w) {
-                    let p = (row + (x * k + dx).min(w - 1)) * 4;
-                    acc[0] += bgrx[p + 2] as u32;
-                    acc[1] += bgrx[p + 1] as u32;
-                    acc[2] += bgrx[p] as u32;
-                }
-            }
-            let n = (k.min(h) * k.min(w)) as u32;
-            let o = (y * sw + x) * 4;
-            small[o] = (acc[0] / n) as u8;
-            small[o + 1] = (acc[1] / n) as u8;
-            small[o + 2] = (acc[2] / n) as u8;
-            small[o + 3] = 255;
+    let mut out = vec![0u8; sw * sh * 4];
+    let to8 = |v: f32| (v.clamp(0.0, 1.0) * 255.0 + 0.5) as u8;
+    for oy in 0..sh {
+        let y = (oy * k).min(h - 1);
+        for ox in 0..sw {
+            let x = (ox * k).min(w - 1);
+            let luma = (sample(y * pitch + x * bps) - y0) * ys;
+            let c = uv + (y / 2) * pitch + (x / 2) * 2 * bps;
+            let (u, v) = ((sample(c) - c0) * cs, (sample(c + bps) - c0) * cs);
+            let r = luma + 2.0 * (1.0 - kr) * v;
+            let b = luma + 2.0 * (1.0 - kb) * u;
+            let g = (luma - kr * r - kb * b) / (1.0 - kr - kb);
+            let o = (oy * sw + ox) * 4;
+            out[o] = to8(r);
+            out[o + 1] = to8(g);
+            out[o + 2] = to8(b);
+            out[o + 3] = 255;
         }
     }
+    Some(turn_rgba(out, sw, sh, turn))
+}
+
+/// Turn an RGBA picture `turn` quarter turns clockwise.
+#[cfg_attr(not(windows), allow(dead_code))] // used by the Windows decoder
+fn turn_rgba(small: Vec<u8>, sw: usize, sh: usize, turn: u8) -> Vec<u8> {
     if turn.is_multiple_of(4) {
         return small;
     }
-    let (ow, oh) = if turn % 2 == 1 { (sh, sw) } else { (sw, sh) };
+    let ow = if turn % 2 == 1 { sh } else { sw };
     let mut out = vec![0u8; small.len()];
     for y in 0..sh {
         for x in 0..sw {
-            // Where stored pixel (x, y) lands after the turn.
+            // Where pixel (x, y) lands after the turn.
             let (nx, ny) = match turn % 4 {
                 1 => (sh - 1 - y, x),
                 2 => (sw - 1 - x, sh - 1 - y),
@@ -234,7 +296,6 @@ pub fn convert(bgrx: &[u8], w: u32, h: u32, turn: u8, steps: u32) -> Vec<u8> {
             out[o..o + 4].copy_from_slice(&small[i..i + 4]);
         }
     }
-    debug_assert_eq!(ow * oh * 4, out.len());
     out
 }
 
@@ -309,6 +370,43 @@ mod imp {
         Ok(r)
     }
 
+    /// How the decoder hands frames over, read from its output type.
+    struct Layout {
+        yuv: Yuv,
+        coded: (u32, u32),
+        shown: (u32, u32),
+    }
+
+    unsafe fn layout(t: &IMFMediaType, ten_bit: bool) -> Result<Layout, String> {
+        let size = t.GetUINT64(&MF_MT_FRAME_SIZE).map_err(|e| format!("the video has no frame size: {e}"))?;
+        let coded = ((size >> 32) as u32, size as u32);
+        // The picture inside the coded frame (1080 of 1088 lines, say).
+        let mut area = [0u8; std::mem::size_of::<MFVideoArea>()];
+        let shown = match t.GetBlob(&MF_MT_MINIMUM_DISPLAY_APERTURE, &mut area, None) {
+            Ok(()) => {
+                let a: MFVideoArea = std::ptr::read_unaligned(area.as_ptr() as *const MFVideoArea);
+                let (w, h) = (a.Area.cx as u32, a.Area.cy as u32);
+                if w > 0 && h > 0 && w <= coded.0 && h <= coded.1 {
+                    (w, h)
+                } else {
+                    coded
+                }
+            }
+            Err(_) => coded,
+        };
+        let matrix = t.GetUINT32(&MF_MT_YUV_MATRIX).unwrap_or(0) as i32;
+        let range = t.GetUINT32(&MF_MT_VIDEO_NOMINAL_RANGE).unwrap_or(0) as i32;
+        let yuv = Yuv {
+            ten_bit,
+            bt601: matrix == MFVideoTransferMatrix_BT601.0,
+            // HDR phone video (HLG, BT.2020) is shown as its signal: HLG is
+            // made to look right on an ordinary screen.
+            bt2020: matrix == MFVideoTransferMatrix_BT2020_10.0 || (matrix == 0 && ten_bit),
+            full_range: range == MFNominalRange_0_255.0,
+        };
+        Ok(Layout { yuv, coded, shown })
+    }
+
     pub fn start_frames(path: &Path, turn: u8, tx: mpsc::SyncSender<Msg>, shared: Arc<Shared>) -> Result<(u32, u32), String> {
         let path = path.to_path_buf();
         let (ready_tx, ready_rx) = mpsc::channel();
@@ -325,25 +423,33 @@ mod imp {
                     }
                 };
                 // SAFETY: COM calls on this thread's own objects; every
-                // locked buffer is unlocked before the next call, and rows
-                // are read only inside the locked size.
+                // locked buffer is unlocked before the next call, and the
+                // frame is read only inside the locked buffer's length.
                 unsafe {
-                    let r = match reader(&path, VIDEO, &MFMediaType_Video, &MFVideoFormat_RGB32, true) {
-                        Ok(r) => r,
+                    // Raw YUV from the decoder, converted here: the reader's
+                    // own RGB conversion garbled iPhone HEVC (Arnd's shot).
+                    // NV12 for 8-bit video, P010 when only that is offered.
+                    let opened = reader(&path, VIDEO, &MFMediaType_Video, &MFVideoFormat_NV12, false)
+                        .map(|r| (r, false))
+                        .or_else(|_| reader(&path, VIDEO, &MFMediaType_Video, &MFVideoFormat_P010, false).map(|r| (r, true)));
+                    let (r, ten_bit) = match opened {
+                        Ok(x) => x,
                         Err(e) => {
                             let _ = ready_tx.send(Err(format!("Windows cannot play this video (is its codec installed?): {e}")));
                             return;
                         }
                     };
-                    let size = r.GetCurrentMediaType(VIDEO).and_then(|t| t.GetUINT64(&MF_MT_FRAME_SIZE));
-                    let Ok(size) = size else {
-                        let _ = ready_tx.send(Err("the video has no frame size".into()));
-                        return;
+                    let mut lay = match r.GetCurrentMediaType(VIDEO).map_err(|e| e.to_string()).and_then(|t| layout(&t, ten_bit)) {
+                        Ok(l) => l,
+                        Err(e) => {
+                            let _ = ready_tx.send(Err(e));
+                            return;
+                        }
                     };
-                    let (w, h) = ((size >> 32) as u32, size as u32);
+                    let (w, h) = lay.shown;
                     let steps = shrink_steps(w, h);
                     let _ = ready_tx.send(Ok(out_size(w, h, turn, steps)));
-                    let mut rows = vec![0u8; w as usize * h as usize * 4];
+                    let bps = if ten_bit { 2 } else { 1 };
                     loop {
                         if shared.stop.load(Ordering::Relaxed) {
                             return;
@@ -358,39 +464,45 @@ mod imp {
                             let _ = tx.send(Msg::End);
                             return;
                         }
+                        if flags & MF_SOURCE_READERF_CURRENTMEDIATYPECHANGED.0 as u32 != 0 {
+                            // Same picture size, maybe new padding.
+                            if let Ok(l) = r.GetCurrentMediaType(VIDEO).map_err(|e| e.to_string()).and_then(|t| layout(&t, ten_bit)) {
+                                if l.shown == lay.shown {
+                                    lay = l;
+                                }
+                            }
+                        }
                         let Some(sample) = sample else { continue };
                         let Ok(buf) = sample.ConvertToContiguousBuffer() else { continue };
-                        let row = w as usize * 4;
-                        let copied = if let Ok(b2) = buf.cast::<IMF2DBuffer>() {
+                        let len = buf.GetCurrentLength().unwrap_or(0) as usize;
+                        let mut rgba = None;
+                        if let Ok(b2) = buf.cast::<IMF2DBuffer>() {
                             let (mut p, mut pitch) = (std::ptr::null_mut(), 0i32);
                             if b2.Lock2D(&mut p, &mut pitch).is_ok() {
-                                for y in 0..h as usize {
-                                    let src = p.offset(y as isize * pitch as isize);
-                                    std::ptr::copy_nonoverlapping(src, rows[y * row..].as_mut_ptr(), row);
+                                if pitch > 0 && len > 0 {
+                                    let data = std::slice::from_raw_parts(p as *const u8, len);
+                                    let pitch = pitch as usize;
+                                    // Coded height as laid out in this buffer.
+                                    let coded_h = (lay.coded.1 as usize).min(len * 2 / (3 * pitch));
+                                    rgba = yuv_to_rgba(data, pitch, coded_h, w, h, lay.yuv, turn, steps);
                                 }
                                 let _ = b2.Unlock2D();
-                                true
-                            } else {
-                                false
                             }
                         } else {
-                            let (mut p, mut len) = (std::ptr::null_mut(), 0u32);
-                            if buf.Lock(&mut p, None, Some(&mut len)).is_ok() {
-                                let ok = len as usize >= rows.len();
-                                if ok {
-                                    std::ptr::copy_nonoverlapping(p, rows.as_mut_ptr(), rows.len());
-                                }
+                            let (mut p, mut l) = (std::ptr::null_mut(), 0u32);
+                            if buf.Lock(&mut p, None, Some(&mut l)).is_ok() {
+                                let data = std::slice::from_raw_parts(p as *const u8, l as usize);
+                                let pitch = lay.coded.0 as usize * bps;
+                                let coded_h = (lay.coded.1 as usize).min(l as usize * 2 / (3 * pitch.max(1)));
+                                rgba = yuv_to_rgba(data, pitch, coded_h, w, h, lay.yuv, turn, steps);
                                 let _ = buf.Unlock();
-                                ok
-                            } else {
-                                false
                             }
-                        };
-                        if !copied {
-                            continue;
                         }
-                        let frame = Frame { t: ts as f64 * 1e-7, rgba: convert(&rows, w, h, turn, steps) };
-                        if tx.send(Msg::Frame(frame)).is_err() {
+                        let Some(rgba) = rgba else {
+                            let _ = tx.send(Msg::Failed("a video frame came in a layout this app cannot read".into()));
+                            return;
+                        };
+                        if tx.send(Msg::Frame(Frame { t: ts as f64 * 1e-7, rgba })).is_err() {
                             return;
                         }
                     }
@@ -473,22 +585,48 @@ mod imp {
 mod tests {
     use super::*;
 
-    /// A 2 x 1 stored frame: red left, blue right (BGRX).
-    fn two() -> Vec<u8> {
-        vec![0, 0, 255, 0, 255, 0, 0, 0]
+    /// An NV12 frame of 2 x 2 pixels (pitch 4, coded height 2) from one
+    /// luma value and one chroma pair.
+    fn nv12(y: u8, u: u8, v: u8) -> Vec<u8> {
+        let mut b = vec![y; 8];
+        b.extend_from_slice(&[u, v, 0, 0]);
+        b
     }
 
     #[test]
-    fn frames_turn_upright_and_become_rgba() {
-        // No turn: red, blue left to right.
-        assert_eq!(convert(&two(), 2, 1, 0, 0), vec![255, 0, 0, 255, 0, 0, 255, 255]);
+    fn studio_range_yuv_becomes_the_right_colours() {
+        let f = Yuv::default();
+        let px = |b: &[u8]| yuv_to_rgba(b, 4, 2, 2, 2, f, 0, 0).unwrap()[..4].to_vec();
+        assert_eq!(px(&nv12(235, 128, 128)), vec![255, 255, 255, 255]);
+        assert_eq!(px(&nv12(16, 128, 128)), vec![0, 0, 0, 255]);
+        // BT.709 red in studio range.
+        let red = px(&nv12(63, 102, 240));
+        assert!(red[0] > 245 && red[1] < 10 && red[2] < 10, "{red:?}");
+        // P010: the same white, ten bits in the top of each 16.
+        let w10 = |v: u16| (v << 6).to_le_bytes();
+        let mut p = Vec::new();
+        for _ in 0..4 {
+            p.extend_from_slice(&w10(940));
+        }
+        for v in [512u16, 512, 0, 0] {
+            p.extend_from_slice(&w10(v));
+        }
+        let ten = Yuv { ten_bit: true, ..f };
+        assert_eq!(yuv_to_rgba(&p, 4, 2, 2, 2, ten, 0, 0).unwrap()[..4], [255, 255, 255, 255]);
+        assert!(yuv_to_rgba(&p[..6], 4, 2, 2, 2, ten, 0, 0).is_none(), "too short");
+    }
+
+    #[test]
+    fn frames_turn_upright() {
+        // Red left, blue right.
+        let two = vec![255, 0, 0, 255, 0, 0, 255, 255];
         // A quarter turn clockwise: the left pixel goes to the top.
-        assert_eq!(convert(&two(), 2, 1, 1, 0), vec![255, 0, 0, 255, 0, 0, 255, 255]);
+        assert_eq!(turn_rgba(two.clone(), 2, 1, 1), two);
         assert_eq!(out_size(2, 1, 1, 0), (1, 2));
-        // Three quarters: the left pixel ends at the bottom.
-        assert_eq!(convert(&two(), 2, 1, 3, 0), vec![0, 0, 255, 255, 255, 0, 0, 255]);
-        // Half a turn: right to left.
-        assert_eq!(convert(&two(), 2, 1, 2, 0), vec![0, 0, 255, 255, 255, 0, 0, 255]);
+        // Three quarters or half a turn: the left pixel ends last.
+        let flipped = vec![0, 0, 255, 255, 255, 0, 0, 255];
+        assert_eq!(turn_rgba(two.clone(), 2, 1, 3), flipped);
+        assert_eq!(turn_rgba(two, 2, 1, 2), flipped);
     }
 
     #[test]
@@ -496,8 +634,5 @@ mod tests {
         assert_eq!(shrink_steps(3840, 2160), 1);
         assert_eq!(shrink_steps(1920, 1080), 0);
         assert_eq!(out_size(3840, 2160, 1, 1), (1080, 1920));
-        // A 2 x 2 frame halved once is the average of its four pixels.
-        let f = vec![0, 0, 0, 0, 0, 0, 200, 0, 0, 0, 200, 0, 0, 0, 0, 0];
-        assert_eq!(convert(&f, 2, 2, 0, 1), vec![100, 0, 0, 255]);
     }
 }
