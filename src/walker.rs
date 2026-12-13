@@ -117,7 +117,9 @@ impl Walker {
         self.feet = eye - Vec3::Y * EYE;
     }
 
-    /// Turn by mouse or keys (degrees).
+    /// Turn by mouse or keys (degrees). Yaw grows towards +X from +Z, which
+    /// is a turn to the LEFT (`Camera::right_xz(0)` is -X): a turn to the
+    /// right is a negative `dyaw`.
     pub fn turn(&mut self, dyaw: f32, dpitch: f32) {
         if self.focus.is_some() {
             return;
@@ -139,6 +141,14 @@ fn lerp_angle(a: f32, b: f32, t: f32) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_negative_turn_faces_screen_right() {
+        let mut w = Walker::new(Vec3::ZERO, 30.0);
+        let right = engine::camera::Camera::right_xz(w.yaw);
+        w.turn(-20.0, 0.0);
+        assert!(engine::camera::Camera::facing_xz(w.yaw).dot(right) > 0.3);
+    }
 
     #[test]
     fn walls_stop_the_walker() {

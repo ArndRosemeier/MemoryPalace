@@ -90,3 +90,17 @@ See the landing sections below.
 - Demo verify (`PALACE_BLANK=1 PALACE_DEMO=1`, fresh cache, `--frames 1950`): PASSED, 8 checks
   (walk, then the scripted edits: wall out, ceiling up, nook, undo), 0 doorways over budget.
 - Not run: Arnd's real library on his GPU (frame rate with the sconce lamps).
+
+## Landing 6 (z-fighting, mouse turning), 2026-12-13
+
+- Arnd saw z-fighting at once. `PALACE_ZFIGHT=1` scans every built room with the Engine's detector
+  (1 cm, downward faces under 0.5 m ignored), prints the spots, writes `zfight.txt` in the cache
+  folder and fails the verify run on any. First scan of the hall view: 1,318 fighting pairs (316 m²):
+  rug edge under the rug (1 mm), cornice and ceiling beams on the ceiling, dado pieces on the
+  skirting, door reveals on the wall ends, lower frames in the dado rail, mats 1 cm behind pictures.
+- `build::tests::room_parts_never_z_fight` (a hall, a gallery, a two-row gallery, a shaped room with
+  a nook and a pier; about 30 ms) failed before the fixes, passes after.
+- After: hall, gallery and edit views each 0 fighting pairs. Same-look doubled faces remain (hidden,
+  same material, they cannot flicker).
+- Mouse and Q/E turning were mirrored; `walker::tests::a_negative_turn_faces_screen_right`.
+- `cargo test --release`: 29 passed; clippy `-D warnings` and fmt clean.

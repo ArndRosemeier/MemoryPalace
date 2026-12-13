@@ -20,6 +20,7 @@
 | Move the visitor | `Walker` (+ `world.travel` for portals) | setting the camera by hand |
 | A room's default finishes (before the visitor picks any) | `edit::Look::for_room(key, hall)` | colours chosen in the builder |
 | Lettering on screen (fonts, room title card, fading key hints) | `hud.rs` (`install_fonts`, `TitleCard`, `Hints`) | other fonts or ad-hoc title drawing |
+| Find z-fighting | `PALACE_ZFIGHT=1` (whole world, `build::tests::zfight_rule`) and `build::tests::room_parts_never_z_fight` | fixing flicker by eye |
 | Shoot fixed views for before/after pictures | `PALACE_VIEW=hall\|gallery\|closeup\|edit` via `tools/shoot_views.sh` | hand-placed cameras in tests |
 
 ## Modules

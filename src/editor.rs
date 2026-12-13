@@ -485,7 +485,9 @@ fn bar(m: &mut Mesh, a: Vec3, b: Vec3, t: f32, color: Color) -> EngineResult<()>
 fn outline(m: &mut Mesh, s: &edit::Shape, part: Part, t: f32, color: Color) -> EngineResult<()> {
     let h = s.height;
     let at = |p: Vec2, y: f32| Vec3::new(p.x, y, p.y);
-    let inset = 0.04;
+    // In front of the dado, cornice and skirting (up to 20 cm deep), so the
+    // lines never lie on their faces.
+    let inset = 0.235;
     let wall_box = |m: &mut Mesh, e: usize, from: f32, to: f32| -> EngineResult<()> {
         let (a, _) = s.edge(e);
         let (d, out) = s.edge_out(e);
@@ -507,13 +509,13 @@ fn outline(m: &mut Mesh, s: &edit::Shape, part: Part, t: f32, color: Color) -> E
         Ok(())
     };
     match part {
-        Part::Wall(e) => wall_box(m, e, 0.0, s.edge_len(e)),
+        Part::Wall(e) => wall_box(m, e, inset, s.edge_len(e) - inset),
         Part::Stretch { edge, from, to } => wall_box(m, edge, from, to),
         Part::Corner(v) => {
             let n = s.floor.len();
             let c = s.floor[v];
             let inward = ((s.floor[(v + n - 1) % n] - c).normalize_or_zero() + (s.floor[(v + 1) % n] - c).normalize_or_zero()).normalize_or_zero();
-            let p = c + inward * 0.08;
+            let p = c + inward * (inset * std::f32::consts::SQRT_2);
             bar(m, at(p, 0.0), at(p, h), t * 2.5, color)
         }
         Part::Floor => ring(m, t),

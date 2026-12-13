@@ -98,6 +98,8 @@ struct App {
     /// The room name shown large on entering, and the fading key hints.
     title: hud::TitleCard,
     hints: hud::Hints,
+    /// PALACE_ZFIGHT=1: scan the built rooms for z-fighting once, print it and fail the verify run on any.
+    zfight: Option<bool>,
 }
 
 /// Fixed views for screenshots (`PALACE_VIEW=hall|gallery|closeup|edit`):
@@ -143,6 +145,7 @@ fn main() -> EngineResult<()> {
         view_set: false,
         title: hud::TitleCard::default(),
         hints: hud::Hints::default(),
+        zfight: engine::env::flag("PALACE_ZFIGHT", false).then_some(false),
     };
     let settings = Settings::default().window(1600, 900).vsync(false);
     Engine::run_with_settings("Memory palace", settings, move |world, frame| app.frame(world, frame))
@@ -384,6 +387,10 @@ impl App {
         let over = world.occlusion_stats().doorways_over_budget;
         self.most_over_budget = self.most_over_budget.max(over);
         world.report("doorways_over_budget_most", self.most_over_budget);
+        if self.zfight == Some(false) && frame.time >= 1.0 {
+            self.zfight = Some(true);
+            zfight_scan(world, &self.cache);
+        }
         world.check("eye is finite", eye.is_finite());
         world.check("visitor is inside a room", palace.room_at(walker.feet).is_some());
         Ok(())
@@ -405,6 +412,20 @@ impl App {
             egui::Color32::from_black_alpha(a),
         );
     }
+}
+
+/// Every place where two surfaces lie within 1 cm of each other in the built
+/// rooms (they flicker as the camera moves): printed, written to
+/// `zfight.txt` in the cache folder, and a failed check in a verify run.
+fn zfight_scan(world: &mut World, cache: &std::path::Path) {
+    let scan = WorldScan { options: engine::zfight::Options { gap: 0.01, ..engine::zfight::Options::ground_at(0.0) }, ..Default::default() };
+    let report = world.find_z_fighting_with(&scan);
+    let text = report.summary(80);
+    println!("{text}");
+    let _ = std::fs::write(cache.join("zfight.txt"), &text);
+    world.report("zfight_pairs", report.fighting().count());
+    world.report("zfight_doubled", report.doubled().count());
+    world.check("no z-fighting in the rooms", report.is_clean());
 }
 
 fn setup_scene(world: &mut World) {
@@ -496,9 +517,9 @@ fn drive(world: &World, frame: &Frame, palace: &Palace, walker: &mut Walker, edi
     }
     if input.mouse_down(MouseButton::Right) {
         let d = input.mouse_delta();
-        walker.turn(d.x * 0.15, -d.y * 0.15);
+        walker.turn(-d.x * 0.15, -d.y * 0.15);
     }
-    walker.turn(input.yaw_sign() * 70.0 * frame.dt, 0.0);
+    walker.turn(-input.yaw_sign() * 70.0 * frame.dt, 0.0);
     let speed = if input.down(Key::Shift) { BRISK } else { WALK };
     walker.walk(wish, speed, frame.dt, &palace.walls());
     // While shaping the room a click selects (editor.rs) instead.

@@ -104,27 +104,45 @@ pub fn room_meshes(plan: &Plan, style: &Style) -> EngineResult<RoomMeshes> {
         // the corner by the wall's thickness so corners close.
         let runs = plan.solid_runs(e);
         let last = runs.len() - 1;
+        // Corners pointing into the room (nooks, piers) get no run-on: it
+        // would stick out of the next wall.
+        let (start_in, end_in) = (plan.reflex(e), plan.reflex(e + 1));
         for (k, &(s0, s1)) in runs.iter().enumerate() {
-            let s0 = if k == 0 { s0 - WALL_T } else { s0 };
-            let s1 = if k == last { s1 + WALL_T } else { s1 };
+            let s0 = if k == 0 && !start_in { s0 - WALL_T } else { s0 };
+            let s1 = if k == last && !end_in { s1 + WALL_T } else { s1 };
             if s1 - s0 < 1e-3 {
                 continue;
             }
-            let mid = a3 + d * ((s0 + s1) * 0.5) - n * (WALL_T * 0.5) + up * (h * 0.5);
-            push_box(&mut walls, mid, d, up, n, Vec3::new((s1 - s0) * 0.5, h * 0.5, WALL_T * 0.5), style.wall)?;
+            // The box is a little shallower than the wall's thickness: walls
+            // move in 10 cm steps, so its hidden back never lands on the
+            // face of a pier or nook behind it.
+            let t = WALL_T - 0.013;
+            let mid = a3 + d * ((s0 + s1) * 0.5) - n * (t * 0.5) + up * (h * 0.5);
+            push_box(&mut walls, mid, d, up, n, Vec3::new((s1 - s0) * 0.5, h * 0.5, t * 0.5), style.wall)?;
             // Dado panelling along the inner face, stopping short of door
             // surrounds and running into the corners.
             let p0 = if k == 0 { 0.0 } else { s0 + 0.42 };
             let p1 = if k == last { len } else { s1 - 0.42 };
             if p1 - p0 > 0.2 {
-                dado(&mut wood, &mut stone, a3, d, n, p0, p1, wood_c, style.stone)?;
+                let ends = (k != 0 || !start_in, k != last || !end_in);
+                dado(&mut wood, &mut stone, a3, d, n, p0, p1, ends, wood_c, style.stone)?;
             }
+        }
+        // A stone post at a corner pointing into the room, where the dado
+        // of the two walls meets.
+        if end_in {
+            let (b, _) = plan.edge(e);
+            let (d1, n1) = plan.edge_frame((e + 1) % plan.floor.len());
+            let (d1, n1) = (Vec3::new(d1.x, 0.0, d1.y), Vec3::new(n1.x, 0.0, n1.y));
+            push_box(&mut stone, Vec3::new(b.x, 0.42, b.y), d1, up, n1, Vec3::new(0.135, 0.42, 0.135), style.stone)?;
         }
         // A stepped cornice under the ceiling, the whole edge, and a frieze
         // band below it.
-        for (y, hh, depth) in [(h - 0.09, 0.09, 0.2), (h - 0.24, 0.07, 0.14), (h - 0.36, 0.05, 0.09), (h - 0.47, 0.03, 0.05)] {
-            let c = a3 + d * (len * 0.5) + n * (depth * 0.5) + up * y;
-            push_box(&mut stone, c, d, up, n, Vec3::new(len * 0.5 + depth, hh, depth * 0.5), style.stone)?;
+        // Every piece is sunk 1 cm into the wall (and the top one 2 cm into
+        // the ceiling) so no face lies on another (tests: no z-fighting).
+        for (y, hh, depth) in [(h - 0.08, 0.1, 0.2), (h - 0.24, 0.07, 0.14), (h - 0.36, 0.05, 0.09), (h - 0.47, 0.03, 0.05)] {
+            let c = a3 + d * (len * 0.5) + n * (depth * 0.5 - 0.005) + up * y;
+            push_box(&mut stone, c, d, up, n, Vec3::new(len * 0.5 + depth, hh, depth * 0.5 + 0.005), style.stone)?;
         }
         // Over each door, the wall above the opening, and a carved surround.
         for door in plan.doors.iter().filter(|dr| dr.edge == e) {
@@ -146,11 +164,11 @@ pub fn room_meshes(plan: &Plan, style: &Style) -> EngineResult<RoomMeshes> {
                     push_box(&mut stone, strip, d, up, n, Vec3::new(0.018, DOOR_H * 0.42, 0.006), style.stone)?;
                 }
                 // Reveal: the stone lining the opening's sides.
-                let reveal = c + d * (side * (DOOR_W * 0.5 - 0.03)) - n * (WALL_T * 0.5) + up * (DOOR_H * 0.5);
-                push_box(&mut stone, reveal, d, up, n, Vec3::new(0.03, DOOR_H * 0.5, WALL_T * 0.5 + 0.06), style.stone)?;
+                let reveal = c + d * (side * (DOOR_W * 0.5 - 0.025)) - n * (WALL_T * 0.5) + up * (DOOR_H * 0.5 + 0.01);
+                push_box(&mut stone, reveal, d, up, n, Vec3::new(0.035, DOOR_H * 0.5 + 0.01, WALL_T * 0.5 + 0.06), style.stone)?;
             }
             // Entablature: architrave, frieze, projecting cornice.
-            let arch = c + n * 0.08 + up * (DOOR_H + 0.08);
+            let arch = c + n * 0.08 + up * (DOOR_H + 0.06);
             push_box(&mut stone, arch, d, up, n, Vec3::new(DOOR_W * 0.5 + 0.4, 0.08, 0.13), style.stone)?;
             let frieze = c + n * 0.06 + up * (DOOR_H + 0.3);
             push_box(&mut stone, frieze, d, up, n, Vec3::new(DOOR_W * 0.5 + 0.36, 0.14, 0.1), style.stone)?;
@@ -171,8 +189,9 @@ pub fn room_meshes(plan: &Plan, style: &Style) -> EngineResult<RoomMeshes> {
         ring(&mut frames, c + n * 0.03, d, up, n, fw - FRAME * 0.45, fh - FRAME * 0.45, FRAME * 0.4, 0.02, style.frame)?;
         ring(&mut frames, c + n * 0.016, d, up, n, fw - FRAME + 0.012, fh - FRAME + 0.012, 0.016, 0.014, style.frame)?;
         ring(&mut frames, c + n * 0.03, d, up, n, fw + 0.008, fh + 0.008, 0.014, 0.012, style.frame)?;
-        // The mat sits just behind the picture surface.
-        push_box(&mut mats, c - n * 0.03, d, up, n, Vec3::new(fw - FRAME, fh - FRAME, 0.02), style.mat)?;
+        // The mat sits 1.6 cm behind the picture surface (1 cm or less
+        // flickers from across a room).
+        push_box(&mut mats, c - n * 0.036, d, up, n, Vec3::new(fw - FRAME, fh - FRAME, 0.02), style.mat)?;
     }
     coffers(plan, &mut stone, style.stone)?;
     let floor = flat(plan, 0.0, true, style.floor)?;
@@ -193,27 +212,38 @@ fn ring(m: &mut Mesh, c: Vec3, d: Vec3, up: Vec3, n: Vec3, fw: f32, fh: f32, bar
 /// Dado panelling from `p0` to `p1` along a wall: a panel face, raised
 /// stiles, a moulded rail on top and a stone skirting in front.
 #[allow(clippy::too_many_arguments)]
-fn dado(wood: &mut Mesh, stone: &mut Mesh, a: Vec3, d: Vec3, n: Vec3, p0: f32, p1: f32, color: Color, stone_c: Color) -> EngineResult<()> {
+fn dado(wood: &mut Mesh, stone: &mut Mesh, a: Vec3, d: Vec3, n: Vec3, p0: f32, p1: f32, ends: (bool, bool), color: Color, stone_c: Color) -> EngineResult<()> {
     let up = Vec3::Y;
-    let half = (p1 - p0) * 0.5;
-    let mid = a + d * ((p0 + p1) * 0.5);
-    push_box(wood, mid + n * 0.018 + up * 0.38, d, up, n, Vec3::new(half, 0.38, 0.018), color)?;
+    // `ends`: whether each end may run on past p0 / p1 (not at a corner
+    // pointing into the room, where a stone post covers the ends instead).
+    let (e0, e1) = (if ends.0 { 1.0 } else { 0.0 }, if ends.1 { 1.0 } else { 0.0 });
+    // Each piece starts 1 cm inside the wall and runs a little further at
+    // its ends than the one behind it, so no two faces share a plane.
+    let piece = |m: &mut Mesh, front: f32, y: f32, hh: f32, ext: f32, color: Color| {
+        // Stone sits a little deeper in the wall than wood: their backs differ.
+        let back = if ext >= 0.03 { 0.025 } else { 0.01 };
+        // At a post the pieces stop short of the corner inside it, each at its own place.
+        let (q0, q1) = (p0 - ext * e0 + (0.05 + ext) * (1.0 - e0), p1 + ext * e1 - (0.05 + ext) * (1.0 - e1));
+        let mid = a + d * ((q0 + q1) * 0.5);
+        push_box(m, mid + n * ((front - back) * 0.5) + up * y, d, up, n, Vec3::new((q1 - q0) * 0.5, hh, (front + back) * 0.5), color)
+    };
+    piece(wood, 0.036, 0.4, 0.36, 0.0, color)?;
     // Rail and its lip (kept under the lowest picture frames).
-    push_box(wood, mid + n * 0.045 + up * 0.77, d, up, n, Vec3::new(half, 0.03, 0.045), color)?;
-    push_box(wood, mid + n * 0.07 + up * 0.805, d, up, n, Vec3::new(half, 0.01, 0.03), color)?;
+    piece(wood, 0.09, 0.77, 0.03, 0.012, color)?;
+    piece(wood, 0.103, 0.808, 0.011, 0.024, color)?;
     // Rails framing the panels.
-    push_box(wood, mid + n * 0.04 + up * 0.25, d, up, n, Vec3::new(half, 0.022, 0.022), color)?;
-    push_box(wood, mid + n * 0.04 + up * 0.68, d, up, n, Vec3::new(half, 0.022, 0.022), color)?;
+    piece(wood, 0.063, 0.27, 0.022, 0.006, color)?;
+    piece(wood, 0.063, 0.68, 0.022, 0.006, color)?;
     // Stiles, about every 1.1 m.
     let count = ((p1 - p0) / 1.1).round().max(1.0) as usize;
     for k in 0..=count {
         let s = p0 + (p1 - p0) * k as f32 / count as f32;
         let s = s.clamp(p0 + 0.04, p1 - 0.04);
-        push_box(wood, a + d * s + n * 0.04 + up * 0.465, d, up, n, Vec3::new(0.04, 0.2, 0.022), color)?;
+        push_box(wood, a + d * s + n * 0.027 + up * 0.475, d, up, n, Vec3::new(0.04, 0.183, 0.027), color)?;
     }
     // Skirting: a stone plinth with a rounded-looking top step.
-    push_box(stone, mid + n * 0.05 + up * 0.11, d, up, n, Vec3::new(half, 0.11, 0.05), stone_c)?;
-    push_box(stone, mid + n * 0.06 + up * 0.235, d, up, n, Vec3::new(half, 0.015, 0.04), stone_c)
+    piece(stone, 0.1, 0.11, 0.11, 0.032, stone_c)?;
+    piece(stone, 0.115, 0.233, 0.016, 0.04, stone_c)
 }
 
 /// A coffered ceiling: a grid of deep beams about every 2.6 m, clipped to
@@ -234,11 +264,16 @@ fn coffers(plan: &Plan, m: &mut Mesh, color: Color) -> EngineResult<()> {
                     continue;
                 }
                 let mid = (s0 + s1) * 0.5;
-                let (c, dir) = if axis == 0 { (Vec3::new(mid, h - beam_d * 0.5, v), Vec3::X) } else { (Vec3::new(v, h - beam_d * 0.5, mid), Vec3::Z) };
+                // Tops 2 cm into the ceiling; the cross beams a hair deeper,
+                // so their faces never share a plane where they cross.
+                let deep = beam_d + 0.02 + axis as f32 * 0.015;
+                let (c, dir) =
+                    if axis == 0 { (Vec3::new(mid, h + 0.02 - deep * 0.5, v), Vec3::X) } else { (Vec3::new(v, h + 0.02 - deep * 0.5, mid), Vec3::Z) };
                 let side = Vec3::Y.cross(dir);
-                push_box(m, c, dir, Vec3::Y, side, Vec3::new((s1 - s0) * 0.5, beam_d * 0.5, beam_w * 0.5), color)?;
+                let bw = beam_w + axis as f32 * 0.016;
+                push_box(m, c, dir, Vec3::Y, side, Vec3::new((s1 - s0) * 0.5, deep * 0.5, bw * 0.5), color)?;
                 // A fillet under each beam.
-                push_box(m, c - Vec3::Y * (beam_d * 0.5 + 0.02), dir, Vec3::Y, side, Vec3::new((s1 - s0) * 0.5, 0.02, beam_w * 0.32), color)?;
+                push_box(m, c - Vec3::Y * (deep * 0.5 + 0.02 - 0.005), dir, Vec3::Y, side, Vec3::new((s1 - s0) * 0.5, 0.025, bw * 0.32), color)?;
             }
         }
     }
@@ -441,5 +476,62 @@ mod tests {
             style(&crate::edit::Look::for_room(key, false)).unwrap();
         }
         style(&crate::edit::Look::for_room("x", true)).unwrap();
+    }
+
+    /// The rule the app's scan uses too (`PALACE_ZFIGHT=1`): faces within
+    /// 1 cm of each other fight; bottoms within half a metre of the floor
+    /// are never seen.
+    pub fn zfight_rule() -> engine::zfight::Options {
+        engine::zfight::Options { gap: 0.01, ..engine::zfight::Options::ground_at(0.0) }
+    }
+
+    fn check_room(aspects: &[f32], doors: usize, look: &crate::edit::Look) {
+        let plan = crate::plan::plan_room(&crate::plan::Needs { aspects, child_doors: doors, has_back_door: true });
+        check_plan(&plan, look, &format!("{} pictures, {doors} doors", aspects.len()));
+    }
+
+    fn check_plan(plan: &crate::plan::Plan, look: &crate::edit::Look, what: &str) {
+        let m = room_meshes(plan, &style(look).unwrap()).unwrap();
+        let mut check = ZFightCheck::new().options(zfight_rule());
+        for (name, mesh) in [
+            ("walls", &m.walls),
+            ("floor", &m.floor),
+            ("ceiling", &m.ceiling),
+            ("stone", &m.stone),
+            ("frames", &m.frames),
+            ("mats", &m.mats),
+            ("wood", &m.wood),
+        ] {
+            check.add(name, mesh, Place::new(0.0, 0.0, 0.0));
+        }
+        for hg in &plan.hung {
+            check.add(
+                "picture",
+                &picture_quad(hg.w, hg.h, rgb(200, 200, 200)).unwrap(),
+                Place::new(hg.center.x, hg.center.y, hg.center.z).with_yaw_deg(hg.normal.x.atan2(hg.normal.z).to_degrees()),
+            );
+        }
+        let report = check.run();
+        assert!(report.is_clean(), "{what}:\n{}", report.summary(25));
+    }
+
+    /// Builds and checks four whole rooms (about 40 ms in release).
+    #[test]
+    fn room_parts_never_z_fight() {
+        let look = crate::edit::Look::default();
+        check_room(&[], 5, &look);
+        let few = [1.5, 0.75, 1.33, 1.0, 1.78, 0.56, 1.5, 1.5, 1.33, 0.75, 1.0, 1.5];
+        check_room(&few, 1, &look);
+        let many: Vec<f32> = (0..90).map(|i| [1.5, 0.75, 1.33, 1.78][i % 4]).collect();
+        check_room(&many, 3, &look);
+        // A shaped room: a nook out of one wall, a pier into another.
+        let plan = crate::plan::plan_room(&crate::plan::Needs { aspects: &few, child_doors: 1, has_back_door: true });
+        let shape = crate::edit::Shape::of(&plan, look.clone());
+        let free = (0..shape.floor.len()).find(|&e| shape.doors.iter().all(|d| d.edge != e)).expect("a wall without a door");
+        let (shape, _) = crate::edit::nook(&shape, free, 1.5, 4.0, 1.5).unwrap();
+        let other = (0..shape.floor.len()).rev().find(|&e| shape.doors.iter().all(|d| d.edge != e) && shape.edge_len(e) > 6.0).expect("another long wall");
+        let (shape, _) = crate::edit::nook(&shape, other, 2.0, 4.0, -0.8).unwrap();
+        let shaped = crate::plan::fit(shape.floor.clone(), shape.height, shape.doors.clone(), &few).unwrap();
+        check_plan(&shaped, &look, "nook and pier");
     }
 }

@@ -109,6 +109,16 @@ impl Plan {
         runs
     }
 
+    /// Whether the corner at vertex `v` points into the room (an inside
+    /// corner of an L, the edges of a pier): the next wall turns away from
+    /// the room side of the one before.
+    pub fn reflex(&self, v: usize) -> bool {
+        let n = self.floor.len();
+        let (_, inward_prev) = self.edge_frame((v + n - 1) % n);
+        let (d_next, _) = self.edge_frame(v % n);
+        d_next.dot(inward_prev) < -1e-4
+    }
+
     /// Wall pieces of an edge as (from, to) between door gaps (the door
     /// openings themselves, not the surround), for walls and collision.
     pub fn solid_runs(&self, edge: usize) -> Vec<(f32, f32)> {
@@ -325,11 +335,12 @@ fn hang(plan: &mut Plan, sizes: &[(f32, f32)], two_rows: bool) -> bool {
             let col = &columns[c];
             for (row, &slot) in col.iter().enumerate() {
                 let (pw, ph) = sizes[slot];
-                // Two rows: the lower one clear of the dado rail (0.81 m), the
-                // upper one above it with a gap.
+                // Two rows: the tallest lower frame (1.25 m picture) still
+                // clears the dado rail (0.82 m) by 6 cm, the upper row sits
+                // 12 cm above it (tests: no z-fighting in a room's parts).
                 let y = match (col.len(), row) {
-                    (2, 0) => 3.15,
-                    (2, _) => 1.5,
+                    (2, 0) => 3.28,
+                    (2, _) => 1.64,
                     _ => EYE_ROW,
                 };
                 plan.hung.push(Hung { slot, center: Vec3::new(base.x, y, base.y), normal: Vec3::new(n.x, 0.0, n.y), w: pw, h: ph });

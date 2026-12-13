@@ -351,9 +351,19 @@ impl Palace {
         build::dress(&mut meshes, &look)?;
         let at = Place::new(origin.x, origin.y, origin.z);
         let mut entities = Vec::new();
-        for m in [meshes.walls, meshes.floor, meshes.ceiling, meshes.stone, meshes.frames, meshes.mats, meshes.wood] {
+        for (name, m) in [
+            ("walls", meshes.walls),
+            ("floor", meshes.floor),
+            ("ceiling", meshes.ceiling),
+            ("stone", meshes.stone),
+            ("frames", meshes.frames),
+            ("mats", meshes.mats),
+            ("wood", meshes.wood),
+        ] {
             if m.face_count() > 0 {
-                entities.push(world.place(m, at)?);
+                let e = world.place(m, at)?;
+                world.set_name(e, name);
+                entities.push(e);
             }
         }
         let targets = self.targets(node);
@@ -369,6 +379,7 @@ impl Palace {
             let plate = world.place(plate_mesh, Place::new(plate_at.x, plate_at.y, plate_at.z).with_yaw_deg(yaw_of(nrm)))?;
             let label = if Some(target) == n.parent { format!("Back to {}", self.tree.nodes[target].name) } else { self.tree.nodes[target].name.clone() };
             world.set_label(plate, Label::new(label).size(15.0).above(0.0).max_distance(25.0).color(rgb(250, 236, 200)))?;
+            world.set_name(plate, "door plate");
             entities.push(plate);
             doors.push(door);
         }
@@ -406,6 +417,7 @@ impl Palace {
         if !light_places.is_empty() {
             for part in &self.props.light.parts {
                 let e = world.spawn_instanced(part.clone());
+                world.set_name(e, "picture light");
                 world.set_instances(e, &light_places)?;
                 entities.push(e);
             }
@@ -459,6 +471,7 @@ impl Palace {
         }
         for part in &self.props.bench.parts {
             let e = world.spawn_instanced(part.clone());
+            world.set_name(e, "bench");
             world.set_instances(e, &places)?;
             entities.push(e);
         }
@@ -508,22 +521,25 @@ impl Palace {
         m.add_quad(ids[3], ids[2], ids[1], ids[0])?;
         m.set_albedo_map(self.props.rugs[pick].clone())?;
         m.set_surface_material(SurfaceMaterial { roughness: 0.97, ..SurfaceMaterial::default() });
-        entities.push(world.place(m, Place::new(origin.x, origin.y, origin.z))?);
-        // Its edge: a slim band of wool so it lies on the floor, not in it.
+        let rug = world.place(m, Place::new(origin.x, origin.y, origin.z))?;
+        world.set_name(rug, "rug");
+        entities.push(rug);
+        // Its edge: a slim band of wool round it (round, not under: a face
+        // under the rug would fight with it).
         let mut edge = Mesh::new();
         let (d1, d2) = (corners[1] - corners[0], corners[3] - corners[0]);
         let mid = (corners[0] + corners[2]) * 0.5;
-        build::push_box(
-            &mut edge,
-            Vec3::new(mid.x, 0.005, mid.y),
-            Vec3::new(d1.x, 0.0, d1.y).normalize(),
-            Vec3::Y,
-            Vec3::new(d2.x, 0.0, d2.y).normalize(),
-            Vec3::new(d1.length() * 0.5 + 0.01, 0.006, d2.length() * 0.5 + 0.01),
-            rgb(60, 30, 26),
-        )?;
+        let (u, v) = (Vec3::new(d1.x, 0.0, d1.y).normalize(), Vec3::new(d2.x, 0.0, d2.y).normalize());
+        let (hu, hv, band) = (d1.length() * 0.5, d2.length() * 0.5, 0.03);
+        let c = Vec3::new(mid.x, 0.0105, mid.y);
+        for side in [-1.0f32, 1.0] {
+            build::push_box(&mut edge, c + u * side * (hu + band * 0.5), u, Vec3::Y, v, Vec3::new(band * 0.5, 0.0075, hv + band), rgb(60, 30, 26))?;
+            build::push_box(&mut edge, c + v * side * (hv + band * 0.5), u, Vec3::Y, v, Vec3::new(hu, 0.0075, band * 0.5), rgb(60, 30, 26))?;
+        }
         edge.set_surface_material(SurfaceMaterial { roughness: 0.95, ..SurfaceMaterial::default() });
-        entities.push(world.place(edge, Place::new(origin.x, origin.y, origin.z))?);
+        let edge = world.place(edge, Place::new(origin.x, origin.y, origin.z))?;
+        world.set_name(edge, "rug edge");
+        entities.push(edge);
         Ok(())
     }
 
@@ -532,6 +548,7 @@ impl Palace {
         let color = if m.kind == Kind::Video { rgb(24, 22, 26) } else { rgb(196, 190, 178) };
         let center = origin + hg.center;
         let entity = world.place(build::picture_quad(hg.w, hg.h, color)?, pose(center, hg.normal))?;
+        world.set_name(entity, "picture");
         if m.kind == Kind::Video {
             world.set_label(entity, Label::new(format!("Video: {}", m.name())).size(12.0).color(rgb(220, 220, 230)))?;
         }
@@ -829,7 +846,9 @@ fn pose(center: Vec3, normal: Vec3) -> Place {
 /// The portal surface in a door, facing into its own room.
 fn opening(world: &mut World, d: &Door) -> EngineResult<EntityId> {
     let c = d.at + Vec3::Y * (DOOR_H * 0.5);
-    world.place(Mesh::opening(DOOR_W, DOOR_H)?, Place::new(c.x, c.y, c.z).with_yaw_deg(yaw_of(d.normal)))
+    let e = world.place(Mesh::opening(DOOR_W, DOOR_H)?, Place::new(c.x, c.y, c.z).with_yaw_deg(yaw_of(d.normal)))?;
+    world.set_name(e, "portal");
+    Ok(e)
 }
 
 /// A dark curtain in a door whose room is not built (it opens once the
@@ -838,7 +857,9 @@ fn veil(world: &mut World, d: &Door) -> EngineResult<EntityId> {
     let c = d.at + Vec3::Y * (DOOR_H * 0.5) - d.normal * 0.05;
     let mut m = build::picture_quad(DOOR_W, DOOR_H, rgb(30, 22, 30))?;
     m.set_surface_material(SurfaceMaterial { roughness: 0.95, ..SurfaceMaterial::default() });
-    world.place(m, Place::new(c.x, c.y, c.z).with_yaw_deg(yaw_of(d.normal)))
+    let e = world.place(m, Place::new(c.x, c.y, c.z).with_yaw_deg(yaw_of(d.normal)))?;
+    world.set_name(e, "veil");
+    Ok(e)
 }
 
 /// A dim fill from the ceiling. Pictures carry their own lights; a room
@@ -889,6 +910,7 @@ fn light(world: &mut World, plan: &Plan, origin: Vec3, hall: bool) -> EngineResu
         let (brass, glow) = build::sconce()?;
         for m in [brass, glow] {
             let e = world.spawn_instanced(m);
+            world.set_name(e, "sconce");
             world.set_instances(e, &places)?;
             entities.push(e);
         }
