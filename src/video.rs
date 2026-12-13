@@ -54,10 +54,7 @@ pub struct Player {
     next: Option<Frame>,
     shared: Arc<Shared>,
     rate: Option<u32>,
-    clock: f64,
-    /// The sound stopped moving the clock on (no sound device): frames
-    /// run on their own clock from then on.
-    free_running: bool,
+    clock: Clock,
     frames_done: bool,
     /// Why the frames stopped early, when they did.
     pub error: Option<String>,
@@ -106,7 +103,7 @@ impl Player {
         let (tx, rx) = mpsc::sync_channel(AHEAD);
         let (width, height) = imp::start_frames(path, turn, tx, shared.clone())?;
         let rate = imp::start_sound(path, shared.clone());
-        let player = Player { width, height, rx, next: None, shared: shared.clone(), rate, clock: 0.0, free_running: false, frames_done: false, error: None };
+        let player = Player { width, height, rx, next: None, shared: shared.clone(), rate, clock: Clock::default(), frames_done: false, error: None };
         Ok((player, rate.map(|rate| Sound { rate, shared })))
     }
 
@@ -124,17 +121,11 @@ impl Player {
 
     /// Move the clock on by `dt` and return the newest frame now due.
     pub fn tick(&mut self, dt: f32) -> Option<Vec<u8>> {
-        if !self.paused() {
-            self.clock += dt as f64;
-        }
-        if let (Some(rate), false, false) = (self.rate, self.sound_over(), self.free_running) {
-            let heard = self.shared.played.load(Ordering::Relaxed) as f64 / rate as f64;
-            if self.clock - heard > 0.5 {
-                self.free_running = true;
-            } else {
-                self.clock = heard;
-            }
-        }
+        let heard = match (self.rate, self.sound_over()) {
+            (Some(rate), false) => Some(self.shared.played.load(Ordering::Relaxed) as f64 / rate as f64),
+            _ => None,
+        };
+        let now = self.clock.tick(dt as f64, self.paused(), heard);
         let mut due = None;
         loop {
             if self.next.is_none() && !self.frames_done {
@@ -149,7 +140,7 @@ impl Player {
                 }
             }
             match &self.next {
-                Some(f) if f.t <= self.clock => due = self.next.take().map(|f| f.rgba),
+                Some(f) if f.t <= now => due = self.next.take().map(|f| f.rgba),
                 _ => break,
             }
         }
@@ -159,6 +150,43 @@ impl Player {
     /// Every frame shown and the sound played out.
     pub fn ended(&self) -> bool {
         self.frames_done && self.next.is_none() && self.sound_over()
+    }
+}
+
+/// The playing position. It follows the sound while the sound moves on;
+/// when the sound stands still for half a second (no sound device, the
+/// sound not picked up) it runs on by itself from then on. Before, the
+/// position was set back to the sound's every frame and, with the sound
+/// standing still, never moved: one frame, then nothing (Arnd's PC).
+#[derive(Default)]
+struct Clock {
+    t: f64,
+    heard: f64,
+    still: f64,
+    free: bool,
+}
+
+impl Clock {
+    /// Move on by `dt` (unless paused), given how far the sound has played
+    /// (`None`: silent video or the sound is over). Returns the position.
+    fn tick(&mut self, dt: f64, paused: bool, heard: Option<f64>) -> f64 {
+        if paused {
+            return self.t;
+        }
+        self.t += dt;
+        if let (Some(h), false) = (heard, self.free) {
+            if h > self.heard {
+                self.heard = h;
+                self.still = 0.0;
+                self.t = h;
+            } else {
+                self.still += dt;
+                if self.still > 0.5 {
+                    self.free = true;
+                }
+            }
+        }
+        self.t
     }
 }
 
@@ -455,6 +483,17 @@ mod imp {
                             return;
                         }
                     };
+                    // The decoder often gives no display aperture (iPhone
+                    // HEVC: 1088 coded lines, 1080 shown; the rest is junk,
+                    // Arnd's PC). The file's own header has the true size.
+                    if lay.shown == lay.coded {
+                        if let Ok(v) = crate::mov::read(&path) {
+                            let (hw, hh) = if v.turn % 2 == 1 { (v.height, v.width) } else { (v.width, v.height) };
+                            if hw > 0 && hh > 0 && hw <= lay.coded.0 && hh <= lay.coded.1 {
+                                lay.shown = (hw, hh);
+                            }
+                        }
+                    }
                     let (w, h) = lay.shown;
                     let steps = shrink_steps(w, h);
                     let _ = ready_tx.send(Ok(out_size(w, h, turn, steps)));
@@ -476,8 +515,8 @@ mod imp {
                         if flags & MF_SOURCE_READERF_CURRENTMEDIATYPECHANGED.0 as u32 != 0 {
                             // Same picture size, maybe new padding.
                             if let Ok(l) = r.GetCurrentMediaType(VIDEO).map_err(|e| e.to_string()).and_then(|t| layout(&t, ten_bit)) {
-                                if l.shown == lay.shown {
-                                    lay = l;
+                                if l.coded == lay.coded || l.shown == lay.shown {
+                                    lay = Layout { shown: lay.shown, ..l };
                                 }
                             }
                         }
@@ -768,6 +807,25 @@ mod tests {
         let ten = Yuv { ten_bit: true, ..f };
         assert_eq!(yuv_to_rgba(&p, 4, 2, 2, 2, ten, 0, 0).unwrap()[..4], [255, 255, 255, 255]);
         assert!(yuv_to_rgba(&p[..6], 4, 2, 2, 2, ten, 0, 0).is_none(), "too short");
+    }
+
+    #[test]
+    fn the_clock_follows_the_sound_and_runs_on_without_it() {
+        let mut c = Clock::default();
+        // The sound moves on: the clock is the sound's position.
+        for k in 1..=30 {
+            let t = c.tick(1.0 / 60.0, false, Some(k as f64 / 60.0));
+            assert!((t - k as f64 / 60.0).abs() < 1e-9);
+        }
+        // No sound device: the clock still moves, from the first tick.
+        let mut c = Clock::default();
+        let mut t = 0.0;
+        for _ in 0..120 {
+            t = c.tick(1.0 / 60.0, false, Some(0.0));
+        }
+        assert!((t - 2.0).abs() < 1e-6, "{t}");
+        // Paused: it stands.
+        assert_eq!(c.tick(1.0 / 60.0, true, Some(0.0)), t);
     }
 
     #[test]

@@ -57,40 +57,48 @@ fn one(path: &Path, out: &Path, stem: &str, rep: &mut String) {
             let _ = writeln!(rep, "  first frame: {e}");
         }
     }
-    // The player as the app drives it: 60 ticks a second for two seconds.
-    match crate::video::Player::open(path, turn) {
-        Ok((mut player, sound)) => {
-            let _ = writeln!(
-                rep,
-                "  player: {}x{} sound {}",
-                player.width,
-                player.height,
-                sound.as_ref().map_or("none".to_string(), |s| format!("{} Hz", engine::audio::LiveSound::rate(s)))
-            );
-            let (mut shown, mut saved) = (0, 0);
-            for tick in 0..120 {
-                std::thread::sleep(std::time::Duration::from_millis(16));
-                if let Some(rgba) = player.tick(1.0 / 60.0) {
-                    shown += 1;
-                    if tick >= 30 * saved && saved < 4 {
-                        if let Some(im) = image::RgbaImage::from_raw(player.width, player.height, rgba) {
-                            let _ = im.save(out.join(format!("{stem}_play{saved}.png")));
+    // The player as the app drives it, 60 ticks a second for two seconds:
+    // once with the sound taken as a sound device would, once with the
+    // sound left alone (no sound device).
+    for with_sound in [true, false] {
+        let tag = if with_sound { "with sound" } else { "sound unplayed" };
+        match crate::video::Player::open(path, turn) {
+            Ok((mut player, mut sound)) => {
+                let rate = sound.as_ref().map(|s| engine::audio::LiveSound::rate(s));
+                let _ = writeln!(rep, "  player ({tag}): {}x{} sound {}", player.width, player.height, rate.map_or("none".to_string(), |r| format!("{r} Hz")));
+                let (mut shown, mut saved, mut last_t) = (0, 0, String::new());
+                let mut buf = vec![0f32; 2 * (rate.unwrap_or(48000) as usize / 60)];
+                let started = std::time::Instant::now();
+                for tick in 0..120 {
+                    std::thread::sleep(std::time::Duration::from_millis(16));
+                    if with_sound {
+                        if let Some(s) = sound.as_mut() {
+                            engine::audio::LiveSound::fill(s, &mut buf);
                         }
-                        saved += 1;
+                    }
+                    if let Some(rgba) = player.tick(1.0 / 60.0) {
+                        shown += 1;
+                        last_t = format!("{:.2}", started.elapsed().as_secs_f32());
+                        if with_sound && tick >= 30 * saved && saved < 4 {
+                            if let Some(im) = image::RgbaImage::from_raw(player.width, player.height, rgba) {
+                                let _ = im.save(out.join(format!("{stem}_play{saved}.png")));
+                            }
+                            saved += 1;
+                        }
+                    }
+                    if let Some(e) = &player.error {
+                        let _ = writeln!(rep, "  player error: {e}");
+                        break;
+                    }
+                    if player.ended() {
+                        break;
                     }
                 }
-                if let Some(e) = &player.error {
-                    let _ = writeln!(rep, "  player error: {e}");
-                    break;
-                }
-                if player.ended() {
-                    break;
-                }
+                let _ = writeln!(rep, "  player ({tag}) showed {shown} frames in 2 s, the last at {last_t} s (saved {saved}), ended {}", player.ended());
             }
-            let _ = writeln!(rep, "  player showed {shown} frames in 2 s (saved {saved} as {stem}_play*.png), ended {}", player.ended());
-        }
-        Err(e) => {
-            let _ = writeln!(rep, "  player: {e}");
+            Err(e) => {
+                let _ = writeln!(rep, "  player ({tag}): {e}");
+            }
         }
     }
 }

@@ -320,10 +320,12 @@ impl Palace {
                 keep.insert(s.hall);
             }
         }
+        let t0 = std::time::Instant::now();
         let gone: Vec<usize> = self.rooms.keys().copied().filter(|k| !keep.contains(k)).collect();
         for g in gone {
             self.take_down(world, g, false);
         }
+        let t_down = t0.elapsed();
         if !self.rooms.contains_key(&center) {
             self.raise(world, center, (0, 0))?;
         }
@@ -334,8 +336,21 @@ impl Palace {
                 self.raise(world, w, cell)?;
             }
         }
+        let t_raise = t0.elapsed();
         self.link_all(world)?;
-        self.relight(world, true)
+        let t_link = t0.elapsed();
+        self.relight(world, true)?;
+        if timing() {
+            let ms = |d: std::time::Duration| d.as_secs_f64() * 1e3;
+            eprintln!(
+                "TIMING ensure_around: take down {:.1} ms, raise {:.1} ms, link {:.1} ms, relight {:.1} ms",
+                ms(t_down),
+                ms(t_raise - t_down),
+                ms(t_link - t_raise),
+                ms(t0.elapsed() - t_link)
+            );
+        }
+        Ok(())
     }
 
     /// Switch lamps by where the visitor is. The Engine lights at most
@@ -576,8 +591,19 @@ impl Palace {
 
     /// Build one room on `cell`.
     fn raise(&mut self, world: &mut World, node: usize, cell: (i32, i32)) -> EngineResult<()> {
+        let t = std::time::Instant::now();
         let (plan, look) = self.plan_for(node);
-        self.build(world, node, cell, plan, look, HashMap::new())
+        let planned = t.elapsed();
+        self.build(world, node, cell, plan, look, HashMap::new())?;
+        if timing() {
+            eprintln!(
+                "TIMING raise {:?}: plan {:.1} ms, build {:.1} ms",
+                self.tree.nodes[node].name,
+                planned.as_secs_f64() * 1e3,
+                (t.elapsed() - planned).as_secs_f64() * 1e3
+            );
+        }
+        Ok(())
     }
 
     /// Build a room from its plan. Pictures in `kept` (by media) are moved
@@ -586,8 +612,10 @@ impl Palace {
         let n = self.tree.nodes[node].clone();
         let origin = Vec3::new(cell.0 as f32 * CELL, 0.0, cell.1 as f32 * CELL);
         let style = build::style(&look).map_err(EngineError::InvalidValue)?;
+        let lap = std::time::Instant::now();
         let mut meshes = build::room_meshes(&plan, &style, n.parent.is_some())?;
         build::dress(&mut meshes, &look)?;
+        let t_meshes = lap.elapsed();
         let at = Place::new(origin.x, origin.y, origin.z);
         let mut entities = Vec::new();
         for (name, m) in [
@@ -607,6 +635,7 @@ impl Palace {
                 entities.push(e);
             }
         }
+        let t_placed = lap.elapsed();
         let targets = self.targets(node);
         let mut doors = Vec::new();
         for (k, d) in plan.doors.iter().enumerate() {
@@ -624,6 +653,7 @@ impl Palace {
         if let Some(s) = self.side.as_ref().filter(|s| s.hall == node) {
             doors.push(Door { target: s.gallery, at: s.at, normal: s.normal, opening: None, veil: None, portal: None });
         }
+        let t_doors = lap.elapsed();
         let mut pictures = Vec::new();
         for hg in &plan.hung {
             let media = n.items[hg.slot];
@@ -712,6 +742,16 @@ impl Palace {
         };
         for d in &mut room.doors {
             d.veil = Some(veil(world, d)?);
+        }
+        if timing() {
+            let ms = |d: std::time::Duration| d.as_secs_f64() * 1e3;
+            eprintln!(
+                "TIMING   build: meshes {:.1} ms, place {:.1} ms, doors+plates {:.1} ms, rest (pictures, title, lights, benches, rug) {:.1} ms",
+                ms(t_meshes),
+                ms(t_placed - t_meshes),
+                ms(t_doors - t_placed),
+                ms(lap.elapsed() - t_doors)
+            );
         }
         self.rooms.insert(node, room);
         Ok(())
@@ -1386,4 +1426,9 @@ mod rug_tests {
         }
         assert!(rug_layout(30.0, 4.0, false, 1.8).is_empty());
     }
+}
+
+/// PALACE_TIMING=1: print how long building rooms takes.
+fn timing() -> bool {
+    engine::env::flag("PALACE_TIMING", false)
 }
