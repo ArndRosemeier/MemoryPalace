@@ -174,8 +174,7 @@ pub fn room_meshes(plan: &Plan, style: &Style) -> EngineResult<RoomMeshes> {
             push_box(&mut stone, frieze, d, up, n, Vec3::new(DOOR_W * 0.5 + 0.36, 0.14, 0.1), style.stone)?;
             let top = c + n * 0.12 + up * (DOOR_H + 0.5);
             push_box(&mut stone, top, d, up, n, Vec3::new(DOOR_W * 0.5 + 0.48, 0.06, 0.18), style.stone)?;
-            let keystone = c + n * 0.16 + up * (DOOR_H + 0.12);
-            push_box(&mut stone, keystone, d, up, n, Vec3::new(0.13, 0.17, 0.09), style.stone)?;
+            // No keystone: the door's name plate sits on the frieze there.
         }
     }
     // Deep gilded frames round every picture: an outer moulding standing
@@ -189,9 +188,11 @@ pub fn room_meshes(plan: &Plan, style: &Style) -> EngineResult<RoomMeshes> {
         ring(&mut frames, c + n * 0.03, d, up, n, fw - FRAME * 0.45, fh - FRAME * 0.45, FRAME * 0.4, 0.02, style.frame)?;
         ring(&mut frames, c + n * 0.016, d, up, n, fw - FRAME + 0.012, fh - FRAME + 0.012, 0.016, 0.014, style.frame)?;
         ring(&mut frames, c + n * 0.03, d, up, n, fw + 0.008, fh + 0.008, 0.014, 0.012, style.frame)?;
-        // The mat sits 1.6 cm behind the picture surface (1 cm or less
-        // flickers from across a room).
-        push_box(&mut mats, c - n * 0.036, d, up, n, Vec3::new(fw - FRAME, fh - FRAME, 0.02), style.mat)?;
+        // The mat: a band round the picture, its inner edge 1 cm under the
+        // picture's edge and 1.8 cm behind it. Nothing but the wall (4 cm
+        // back) lies behind the picture itself: a mat face close behind it
+        // showed through it as lit cream wedges when seen through a door.
+        ring(&mut mats, c - n * 0.03, d, up, n, fw - FRAME, fh - FRAME, MAT + 0.01, 0.012, style.mat)?;
     }
     coffers(plan, &mut stone, style.stone)?;
     let floor = flat(plan, 0.0, true, style.floor)?;
@@ -228,6 +229,50 @@ pub fn title_mesh(name: &str, spot: &crate::plan::TitleSpot) -> EngineResult<(Me
     }
     m.set_surface_material(SurfaceMaterial { metallic: 1.0, roughness: 0.24, emission: 0.08, ..SurfaceMaterial::default() });
     Ok((m, cap, w, gap))
+}
+
+/// Where a door's name plate hangs: over the opening, on the surround,
+/// facing into the room (`at`, `n`: the door's floor centre and normal).
+pub fn plate_place(at: Vec3, n: Vec3) -> Place {
+    let c = at + n * 0.18 + Vec3::Y * (DOOR_H + 0.3);
+    Place::new(c.x, c.y, c.z).with_yaw_deg(n.x.atan2(n.z).to_degrees())
+}
+
+/// A door's name plate: dark bronze with a gilt border and raised gilt
+/// capitals, as wide as the name needs (up to a little past the door).
+/// Long names get smaller letters, then are cut short with dots.
+pub fn door_plate(name: &str) -> EngineResult<Mesh> {
+    const H: f32 = 0.26;
+    const MAX_W: f32 = DOOR_W + 0.7;
+    let font = crate::lettering::TITLE_FONT;
+    let fits = |t: &str, cap: f32| crate::lettering::width(font, t, cap).map_err(EngineError::InvalidValue);
+    let mut text = name.to_uppercase();
+    let mut cap = 0.095;
+    let room = MAX_W - 0.24;
+    let w = fits(&text, cap)?;
+    if w > room {
+        cap = (cap * room / w).max(0.065);
+    }
+    while fits(&text, cap)? > room && text.chars().count() > 1 {
+        let keep: String = text.trim_end_matches("...").chars().collect();
+        let mut keep: Vec<char> = keep.chars().collect();
+        keep.pop();
+        text = keep.into_iter().collect::<String>().trim_end().to_string() + "...";
+    }
+    let pw = (fits(&text, cap)? + 0.24).clamp(0.9, MAX_W);
+    let bronze = rgb(78, 58, 38);
+    let gilt = rgb(236, 196, 112);
+    let mut m = Mesh::new();
+    let (x, y, z) = (Vec3::X, Vec3::Y, Vec3::Z);
+    push_box(&mut m, Vec3::ZERO, x, y, z, Vec3::new(pw * 0.5, H * 0.5, 0.015), bronze)?;
+    // The border: a gilt bead 12 mm proud (past the 1 cm z-fight rule),
+    // set in from the edge.
+    ring(&mut m, Vec3::new(0.0, 0.0, 0.015), x, y, z, pw * 0.5 - 0.025, H * 0.5 - 0.025, 0.014, 0.012, gilt)?;
+    // The letters stand on the face, 2 mm sunk into it.
+    let letters = crate::lettering::text_mesh(font, &text, cap, 0.014, gilt).map_err(EngineError::InvalidValue)?;
+    m.append_translated(&letters, Vec3::new(0.0, -cap * 0.5, 0.013))?;
+    m.set_surface_material(SurfaceMaterial { roughness: 0.3, metallic: 0.9, ..SurfaceMaterial::default() });
+    Ok(m)
 }
 
 /// Four bars round a rectangle: outer half sizes `fw` x `fh`, bars `bar`
@@ -566,7 +611,32 @@ mod tests {
         assert!(report.is_clean(), "{what}:\n{}", report.summary(25));
     }
 
-    /// Builds and checks eight whole rooms (about 70 ms in release).
+    /// Door plates (long and short names) against the door surrounds,
+    /// walls and sconces of a hall with five doors.
+    #[test]
+    fn door_plates_never_z_fight() {
+        let plan = crate::plan::plan_room(&crate::plan::Needs { aspects: &[], child_doors: 5, has_back_door: true });
+        let m = room_meshes(&plan, &style(&crate::edit::Look::default()).unwrap()).unwrap();
+        let mut check = ZFightCheck::new().options(zfight_rule());
+        for (name, mesh) in [("walls", &m.walls), ("stone", &m.stone), ("wood", &m.wood)] {
+            check.add(name, mesh, Place::new(0.0, 0.0, 0.0));
+        }
+        let (brass, glow) = sconce().unwrap();
+        for (p, n) in plan.sconce_spots(true) {
+            let place = Place::new(p.x, plan.sconce_height(), p.y).with_yaw_deg(n.x.atan2(n.y).to_degrees());
+            check.add("sconce", &brass, place);
+            check.add("sconce glow", &glow, place);
+        }
+        let names = ["Back to the entrance hall of a very long folder name indeed", "2020s", "Wo"];
+        for (i, d) in plan.doors.iter().enumerate() {
+            let (p, n) = plan.door_pose(d);
+            check.add("door plate", &door_plate(names[i % names.len()]).unwrap(), plate_place(p, n));
+        }
+        let report = check.run();
+        assert!(report.is_clean(), "{}", report.summary(25));
+    }
+
+    /// Halls and a small gallery (under 100 ms in release).
     #[test]
     fn room_parts_never_z_fight() {
         let look = crate::edit::Look::default();
@@ -576,6 +646,13 @@ mod tests {
         }
         let few = [1.5, 0.75, 1.33, 1.0, 1.78, 0.56, 1.5, 1.5, 1.33, 0.75, 1.0, 1.5];
         check_room(&few, 1, &look);
+    }
+
+    /// A full gallery and a reshaped one.
+    #[test]
+    fn full_and_shaped_rooms_never_z_fight() {
+        let look = crate::edit::Look::default();
+        let few = [1.5, 0.75, 1.33, 1.0, 1.78, 0.56, 1.5, 1.5, 1.33, 0.75, 1.0, 1.5];
         let many: Vec<f32> = (0..90).map(|i| [1.5, 0.75, 1.33, 1.78][i % 4]).collect();
         check_room(&many, 3, &look);
         // A shaped room: a nook out of one wall, a pier into another.

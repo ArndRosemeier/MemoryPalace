@@ -448,13 +448,9 @@ impl Palace {
             let (p, nrm) = plan.door_pose(d);
             let target = targets[k];
             let door = Door { target, at: origin + p, normal: nrm, opening: None, veil: None, portal: None };
-            // A name plate over every door.
-            let plate_at = door.at + nrm * 0.18 + Vec3::Y * (DOOR_H + 0.3);
-            let mut plate_mesh = Shape::box_at((0.0, 0.0, 0.0), (0.9, 0.22, 0.03), rgb(176, 132, 70))?;
-            plate_mesh.set_surface_material(SurfaceMaterial { roughness: 0.3, metallic: 0.9, ..SurfaceMaterial::default() });
-            let plate = world.place(plate_mesh, Place::new(plate_at.x, plate_at.y, plate_at.z).with_yaw_deg(yaw_of(nrm)))?;
+            // A name plate over every door, in raised gilt letters.
             let label = if Some(target) == n.parent { format!("Back to {}", self.tree.nodes[target].name) } else { self.tree.nodes[target].name.clone() };
-            world.set_label(plate, Label::new(label).size(15.0).above(0.0).max_distance(25.0).color(rgb(250, 236, 200)))?;
+            let plate = world.place(build::door_plate(&label)?, build::plate_place(door.at, nrm))?;
             world.set_name(plate, "door plate");
             entities.push(plate);
             doors.push(door);

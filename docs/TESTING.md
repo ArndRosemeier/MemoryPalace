@@ -124,3 +124,17 @@ See the landing sections below.
   two wall sconces (4 mm). `Plan::title_spot` now keeps clear of sconces; the overlap test now builds
   the real title (`build::title_mesh`) and the sconces (`Plan::sconce_spots`) and covers entrance
   halls; it failed with the old rule at the same two spots, passes now.
+
+## Landing 8 (2026-12-13): door plates, names in view, doorway and flicker fixes
+
+- `PALACE_VIEW=door`: half a metre before the hall's first open door. `PALACE_SWEEP=walk` walks
+  through it at 0.25 m/s, `PALACE_SWEEP=turn` turns on its plane. A black frame in `--shots` is a
+  doorway bug. Before Engine PR #396: frames 159 to 186 black (the last 12 cm); after: none.
+- Bounce flicker: `PALACE_VIEW=gallery` on the made-up library, shots every 2 frames from 240 to
+  298, per-patch spread over time (floor/ceiling/wall). Before: floor worst patch 4.4 grey levels,
+  average 0.78; after: 1.6 and 0.44 (the same as with lamp bounce switched off, `ENGINE_GI_LAMPS=0`).
+- `build::tests::door_plates_never_z_fight` (long, short and two-letter names on a five-door hall).
+  The room test is split in two (`room_parts_never_z_fight`, `full_and_shaped_rooms_never_z_fight`)
+  to stay under 100 ms each.
+- `plan::title_everywhere::every_planned_room_gets_a_title` (ignored, `--include-ignored`): every
+  planned room has its name on the wall in view on arriving.

@@ -19,9 +19,10 @@
 | Furnish a room (picture lights, benches) | `Palace::raise` with `Props` (GLBs from AssetGenerator in `assets/props/`, instanced) | spawning props per picture one by one |
 | Move the visitor | `Walker` (+ `world.travel` for portals) | setting the camera by hand |
 | A room's default finishes (before the visitor picks any) | `edit::Look::for_room(key, hall)` | colours chosen in the builder |
-| Lettering on screen (fonts, room title card, fading key hints) | `hud.rs` (`install_fonts`, `TitleCard`, `Hints`) | other fonts or ad-hoc title drawing |
+| Lettering on screen (fonts, fading key hints) | `hud.rs` (`install_fonts`, `Hints`) | other fonts or ad-hoc title drawing |
 | Switch room lamps (only the current room has picture lights; under the Engine's 256) | `Palace::relight` (after `ensure_around` and `reshape`), `Palace::tick_lights` | `add_lamp` for rooms elsewhere |
 | A room's name in 3D | `Plan::title_spot` + `lettering::text_mesh`, placed by `palace::title` | screen title cards |
+| A door's name plate | `build::door_plate` at `build::plate_place` | floating `Label` text |
 | Find z-fighting | `PALACE_ZFIGHT=1` (whole world, `build::tests::zfight_rule`) and `build::tests::room_parts_never_z_fight` | fixing flicker by eye |
 | Shoot fixed views for before/after pictures | `PALACE_VIEW=hall\|gallery\|closeup\|edit` via `tools/shoot_views.sh` | hand-placed cameras in tests |
 

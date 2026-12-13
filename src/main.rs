@@ -114,6 +114,11 @@ enum View {
     Closeup,
     Edit,
     Title,
+    /// Half a metre in front of the hall's first open door, facing it.
+    /// With PALACE_SWEEP=walk the visitor walks slowly through it, with
+    /// PALACE_SWEEP=turn they stand on its plane and turn: a black frame
+    /// in the shots is a doorway bug.
+    Door,
 }
 
 fn view_from_env() -> EngineResult<Option<View>> {
@@ -124,7 +129,8 @@ fn view_from_env() -> EngineResult<Option<View>> {
         Some("closeup") => Ok(Some(View::Closeup)),
         Some("edit") => Ok(Some(View::Edit)),
         Some("title") => Ok(Some(View::Title)),
-        Some(other) => Err(EngineError::InvalidValue(format!("PALACE_VIEW={other:?}: use hall, gallery, closeup, edit or title"))),
+        Some("door") => Ok(Some(View::Door)),
+        Some(other) => Err(EngineError::InvalidValue(format!("PALACE_VIEW={other:?}: use hall, gallery, closeup, edit, title or door"))),
     }
 }
 
@@ -320,7 +326,17 @@ impl App {
                 self.view_set = true;
                 stage_view(world, frame, palace, walker, &mut self.editor, v)?;
             }
-            walker.walk(Vec3::ZERO, 0.0, frame.dt, &[]);
+            match (v, std::env::var("PALACE_SWEEP").as_deref()) {
+                (View::Door, Ok("walk")) if frame.time > 1.0 => {
+                    let (yaw, _) = walker.view();
+                    walker.walk(Camera::facing_xz(yaw), 0.25, frame.dt, &[]);
+                }
+                (View::Door, Ok("turn")) if frame.time > 1.0 => {
+                    walker.turn(-30.0 * frame.dt, 0.0);
+                    walker.walk(Vec3::ZERO, 0.0, frame.dt, &[]);
+                }
+                _ => walker.walk(Vec3::ZERO, 0.0, frame.dt, &[]),
+            }
         } else {
             match demo {
                 Some(d) => d.drive(world, frame, palace, walker, &mut self.editor)?,
@@ -475,6 +491,14 @@ fn stage_view(world: &mut World, frame: &Frame, palace: &mut Palace, walker: &mu
     if view == View::Hall {
         *walker = start_pose(palace);
         walker.turn(32.0, 5.0);
+        return Ok(());
+    }
+    if view == View::Door {
+        let room = &palace.rooms[&Tree::ROOT];
+        if let Some(d) = room.doors.iter().find(|d| d.portal.is_some()) {
+            let back = if std::env::var("PALACE_SWEEP").as_deref() == Ok("turn") { 0.03 } else { 0.5 };
+            *walker = Walker::new(d.at + d.normal * back, palace::yaw_of(-d.normal));
+        }
         return Ok(());
     }
     // The fullest gallery, seen along its long wall from near one end.

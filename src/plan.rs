@@ -554,10 +554,13 @@ impl Plan {
     /// that faces the visitor coming in through door `entry`.
     pub fn title_spot(&self, entry: Option<usize>) -> Option<TitleSpot> {
         let cornice = self.height - 0.55;
-        let facing = entry.map(|k| {
-            let (_, n) = self.edge_frame(self.doors[k].edge);
-            -n
-        });
+        // The wall the visitor faces on arriving: across from the door they
+        // came in by, or in the entrance hall (no way in) the wall of its
+        // first door, which the visitor faces at the start.
+        let facing = match entry {
+            Some(k) => Some(-self.edge_frame(self.doors[k].edge).1),
+            None => self.doors.first().map(|d| self.edge_frame(d.edge).1),
+        };
         let mut best: Option<(f32, TitleSpot)> = None;
         for e in 0..self.floor.len() {
             let (a, _) = self.edge(e);
@@ -588,11 +591,13 @@ impl Plan {
             let top = top + 0.2;
             let band = cornice - top - 0.15;
             let cap = (band * 0.7).min(0.75);
-            if cap < 0.28 {
+            if cap < 0.22 {
                 continue;
             }
             let base = top + 0.15 + (band - cap) * 0.5;
-            let bonus = facing.map_or(0.0, |f| f.dot(n).max(0.0) * 0.3);
+            // The wall in view wins over a bigger name on a wall behind or
+            // beside the visitor (Arnd: "sometimes there are not").
+            let bonus = facing.map_or(0.0, |f| f.dot(n).max(0.0) * 1.0);
             let score = cap + bonus + len * 0.005;
             let spot = TitleSpot { edge: e, at: len * 0.5, base, cap, room: len - 1.2 };
             if best.is_none_or(|(s, _)| score > s) {
@@ -625,5 +630,44 @@ mod title_tests {
         }
         let hall = plan_room(&Needs { aspects: &[], child_doors: 6, has_back_door: false });
         assert!(hall.title_spot(None).is_some());
+    }
+}
+
+#[cfg(test)]
+mod title_everywhere {
+    use super::*;
+
+    /// Every planned room has a place for its name (Arnd: "sometimes there
+    /// are not"). Slow-ish: many plans.
+    #[test]
+    #[ignore = "slow: run with --ignored"]
+    fn every_planned_room_gets_a_title() {
+        let mut missing = Vec::new();
+        for n in (0..=crate::layout::MAX_PER_ROOM).step_by(7) {
+            for doors in [0usize, 1, 3, 10] {
+                for back in [false, true] {
+                    let aspects: Vec<f32> = (0..n).map(|i| [1.33, 0.75, 1.78, 0.5625][i % 4]).collect();
+                    let p = plan_room(&Needs { aspects: &aspects, child_doors: doors, has_back_door: back });
+                    let entry = back.then_some(0);
+                    match p.title_spot(entry) {
+                        None => missing.push((n, doors, back)),
+                        Some(s) => {
+                            let (_, ns) = p.edge_frame(s.edge);
+                            let ok = match (entry, p.doors.first()) {
+                                // Across from the way in.
+                                (Some(k), _) => p.edge_frame(p.doors[k].edge).1.dot(ns) <= -0.5,
+                                // The entrance hall: on the first door's wall.
+                                (None, Some(d)) => p.edge_frame(d.edge).1.dot(ns) >= 0.5,
+                                (None, None) => true,
+                            };
+                            if !ok {
+                                missing.push((n, doors, back));
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        assert!(missing.is_empty(), "no name, or not facing the way in: {missing:?}");
     }
 }

@@ -4,10 +4,10 @@ One screen, overwritten in place.
 
 ## Now
 
-- 2026-12-13: Arnd's test round: walking twice as fast, room names as gilt 3D capitals, the lamp
-  flicker fixed (lamp budget), rugs in proportion; earlier the same day all z-fighting found and
-  fixed (`PALACE_ZFIGHT=1`) and mouse turning un-mirrored. Waiting for Arnd's screenshot of the
-  flicker through a door to confirm it is gone.
+- 2026-12-13: second test round: door plates in raised gilt letters, room names always on the
+  wall in view, mats as rings (light cones through doors), and two Engine fixes (PR #396): no
+  black doorway, steadier bounce light; the app now really gets its 60° lens. Waiting for Arnd
+  to try it.
 - Open questions for Arnd: per-wall finishes or per room (now per room); a denser hang when
   a room shrinks below its pictures (now: two rows, then refuse with a reason).
 
