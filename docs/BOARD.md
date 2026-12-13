@@ -4,6 +4,8 @@ One screen, overwritten in place.
 
 ## Now
 
+- 2026-12-13: the entrance hall's Jules Verne console (name drum, crank, lever, gauges), wings for Folders and Months with emblems over their doors, no folder dialog (last folder remembered). Next: the Places wing (map hall, wheel zoom, obelisk doors), see ledger 28.
+
 - 2026-12-13: Arnd's test round: walking twice as fast, room names as gilt 3D capitals, the lamp
   flicker fixed (lamp budget), rugs in proportion; earlier the same day all z-fighting found and
   fixed (`PALACE_ZFIGHT=1`) and mouse turning un-mirrored. Waiting for Arnd's screenshot of the

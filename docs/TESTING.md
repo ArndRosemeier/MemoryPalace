@@ -6,6 +6,14 @@
 |---|---|
 | `index::tests::rows_are_trusted_only_while_the_file_is_unchanged` | a changed file is read again; an unchanged one is not |
 | `layout::tests::folders_become_galleries` | subfolders become rooms |
+| `layout::tests::the_entrance_hall_opens_into_one_wing_per_sorting` | one wing per sorting; the folders hall stays out of saved-shape keys |
+| `layout::tests::the_month_wing_ignores_folders` | months gather pictures from every folder |
+| `settings::tests::settings_round_trip_and_a_missing_file_is_a_first_start` | the last folder is remembered; a damaged file is an error, not silence |
+| `browse::tests::browsing_lists_folders_goes_in_and_comes_back_facing_where_it_was` | the drum's listing, going in and up |
+| `browse::tests::an_unreadable_folder_says_why` | no silent empty listing |
+| `engrave::tests::plates_are_opaque_and_the_same_every_time` | plates are engraved and stable |
+| `engrave::tests::the_pictures_gauge_reads_on_a_log_scale` | the gauge's scale |
+| `console::tests::rays_hit_boxes_from_outside_and_miss_beside` | clicking the console's parts |
 | `layout::tests::flat_folder_groups_by_month` | a folder with no structure still makes rooms |
 | `layout::tests::many_folders_split_into_walkable_halls` | no hall has more than 10 doors |
 | `plan::tests::every_picture_hangs_once_without_overlap` | every picture hangs, none overlap |
@@ -124,3 +132,10 @@ See the landing sections below.
   two wall sconces (4 mm). `Plan::title_spot` now keeps clear of sconces; the overlap test now builds
   the real title (`build::title_mesh`) and the sconces (`Plan::sconce_spots`) and covers entrance
   halls; it failed with the old rule at the same two spots, passes now.
+
+## Landing 8 (Jules Verne console, wings, last folder), 2026-12-13
+
+- `cargo test --release`: all pass; `cargo clippy --release --all-targets -- -D warnings` clean; `cargo fmt`.
+- Verify `PALACE_VIEW=hall` (own synthetic test folder, 38 pictures): passed; the console stands in the hall, drum plates show the folders beside the library, gauges read.
+- Verify `PALACE_DEMO=1`, 1500 frames: passed (checks: the name drum turns, eye finite, visitor inside a room). The demo now walks round the desk, into the Folders hall and on to a gallery; 1500 frames end in phase 2 (it needs more frames for the edit steps now that a hall lies between).
+- Not run: PALACE_ZFIGHT scan with the console; Arnd's library.

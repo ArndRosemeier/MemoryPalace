@@ -27,9 +27,9 @@ impl Picture {
             return;
         }
         let i = ((y as u32 * self.w + x as u32) * 4) as usize;
-        for k in 0..3 {
-            let old = self.rgba[i + k] as f32 / 255.0;
-            self.rgba[i + k] = ((old + (c[k] - old) * a.min(1.0)).clamp(0.0, 1.0) * 255.0) as u8;
+        for (px, ck) in self.rgba[i..i + 3].iter_mut().zip(c) {
+            let old = *px as f32 / 255.0;
+            *px = ((old + (ck - old) * a.min(1.0)).clamp(0.0, 1.0) * 255.0) as u8;
         }
         self.rgba[i + 3] = 255;
     }

@@ -44,6 +44,8 @@ const LEVER_PULLED: f32 = 42.0;
 const GAUGES: [Vec3; 2] = [Vec3::new(-0.27, 1.43, -0.273), Vec3::new(0.27, 1.43, -0.273)];
 /// The register plate: the folder being shown, on the sloping plate in front of the drum.
 const REGISTER: Vec3 = Vec3::new(0.0, 0.951, 0.41);
+/// The door emblems are built at desk size; over a door they are seen from afar.
+const EMBLEM_SCALE: f32 = 1.5;
 /// Half the desk's footprint, for walking round it.
 const HALF: Vec2 = Vec2::new(0.78, 0.52);
 /// How far in front of the desk the visitor first stands.
@@ -249,8 +251,8 @@ impl Console {
                 None => continue,
             };
             // On a bracket shelf on the wall, over the door's name plate.
-            let at = d.at + d.normal * 0.205 + Vec3::Y * (crate::plan::DOOR_H + 0.95);
-            let place = Place::new(at.x, at.y, at.z).with_yaw_deg(palace::yaw_of(d.normal));
+            let at = d.at + d.normal * (0.2 * EMBLEM_SCALE + 0.005) + Vec3::Y * (crate::plan::DOOR_H + 1.15);
+            let place = Place::new(at.x, at.y, at.z).with_yaw_deg(palace::yaw_of(d.normal)).with_scale(EMBLEM_SCALE);
             for part in &model.parts {
                 let e = world.place(part.clone(), place)?;
                 world.set_name(e, "wing emblem");
@@ -533,8 +535,8 @@ impl Console {
             engrave::pictures_angle(readings.pictures),
             if readings.working { 10.0 + 25.0 * (frame.time * 7.3).sin() * (frame.time * 2.1).cos() } else { -engrave::SWEEP_DEG * 0.5 },
         ];
-        for k in 0..2 {
-            self.needle[k] += (want[k] - self.needle[k]) * (1.0 - (-frame.dt * 4.0).exp());
+        for (n, w) in self.needle.iter_mut().zip(want) {
+            *n += (w - *n) * (1.0 - (-frame.dt * 4.0).exp());
         }
         // A small warm light on the part under the mouse.
         let glow_at = hover.map(|h| match h {

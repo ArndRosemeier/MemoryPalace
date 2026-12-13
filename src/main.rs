@@ -13,6 +13,7 @@ mod console;
 mod corridor;
 mod edit;
 mod editor;
+mod engrave;
 mod hud;
 mod images;
 mod index;
@@ -22,9 +23,8 @@ mod library;
 mod loader;
 mod palace;
 mod plan;
-mod walker;
-mod engrave;
 mod settings;
+mod walker;
 
 use corridor::Corridor;
 use engine::egui;
@@ -247,12 +247,9 @@ impl App {
                 let rescan = Some(Scan::start(root, self.db())?);
                 self.enter_palace(world, lib, rescan)
             }
-            None => Ok(Stage::Loading {
-                corridor: Corridor::new(),
-                loader: Loader::new(self.cache.clone()),
-                scan: Scan::start(root, self.db())?,
-                started: 0.0,
-            }),
+            None => {
+                Ok(Stage::Loading { corridor: Corridor::new(), loader: Loader::new(self.cache.clone()), scan: Scan::start(root, self.db())?, started: 0.0 })
+            }
         }
     }
 
@@ -270,7 +267,6 @@ impl App {
         if let Err(e) = self.settings.save_to(&settings::Settings::path()) {
             self.notice = Some(format!("The folder could not be remembered for next time: {e}"));
         }
-        self.title = hud::TitleCard::default();
         self.open(world)
     }
 
@@ -466,7 +462,12 @@ impl App {
             if walker.focused() {
                 frame.ui.text_styled(Anchor::Bottom, "Click or move to step back", 16.0, rgb(232, 222, 205));
             } else if self.root.is_none() {
-                frame.ui.text_styled(Anchor::Bottom, "Choose your pictures at the console: turn the drum, click the front plate to look inside a folder, pull the lever to open it", 16.0, rgb(240, 222, 180));
+                frame.ui.text_styled(
+                    Anchor::Bottom,
+                    "Choose your pictures at the console: turn the drum, click the front plate to look inside a folder, pull the lever to open it",
+                    16.0,
+                    rgb(240, 222, 180),
+                );
             } else {
                 self.hints.draw(frame, "WASD walk, Shift faster, right mouse look, click a picture to look closely, Tab to shape this room");
             }
@@ -693,7 +694,7 @@ impl Demo {
                 walker.walk(Vec3::ZERO, 0.0, frame.dt, &palace.walls());
                 // Turn the name drum a plate on; the lever is left alone (it
                 // would open another folder).
-                if let Some(c) = console.as_deref_mut() {
+                if let Some(c) = console.as_mut() {
                     if self.t > 0.5 && self.step == 0 {
                         self.step = 1;
                         self.sel0 = c.browser.sel;

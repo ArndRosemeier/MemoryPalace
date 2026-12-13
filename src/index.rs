@@ -45,8 +45,10 @@ impl Index {
             // Version 3 adds where a picture was taken. Rows of version 2
             // stay (the palace opens from them at once) and are read again
             // by the next background scan (`geo = 0`).
-            db.execute_batch("ALTER TABLE files ADD COLUMN lat REAL; ALTER TABLE files ADD COLUMN lon REAL; ALTER TABLE files ADD COLUMN geo INTEGER NOT NULL DEFAULT 0;")
-                .map_err(|e| e.to_string())?;
+            db.execute_batch(
+                "ALTER TABLE files ADD COLUMN lat REAL; ALTER TABLE files ADD COLUMN lon REAL; ALTER TABLE files ADD COLUMN geo INTEGER NOT NULL DEFAULT 0;",
+            )
+            .map_err(|e| e.to_string())?;
             db.pragma_update(None, "user_version", SCHEMA_VERSION).map_err(|e| e.to_string())?;
         } else if version != SCHEMA_VERSION {
             db.execute_batch(
@@ -90,7 +92,8 @@ impl Index {
     /// Every row, in path order: the palace opens from this without
     /// touching the folder.
     pub fn all(&self) -> Result<Vec<(PathBuf, Known)>, String> {
-        let mut st = self.db.prepare("SELECT kind, width, height, time, live, error, lat, lon, rel, size FROM files ORDER BY rel").map_err(|e| e.to_string())?;
+        let mut st =
+            self.db.prepare("SELECT kind, width, height, time, live, error, lat, lon, rel, size FROM files ORDER BY rel").map_err(|e| e.to_string())?;
         let mut rows = st.query([]).map_err(|e| e.to_string())?;
         let mut out = Vec::new();
         while let Some(row) = rows.next().map_err(|e| e.to_string())? {
@@ -251,7 +254,16 @@ mod tests {
     #[test]
     fn rows_are_trusted_only_while_the_file_is_unchanged() {
         let ix = Index::in_memory().unwrap();
-        let m = Media { rel: PathBuf::from("2024-05/IMG_1.HEIC"), kind: Kind::Heic, width: 4032, height: 3024, time: 1_700_000_000, bytes: 1234, live: None, gps: Some((38.7, -9.14)) };
+        let m = Media {
+            rel: PathBuf::from("2024-05/IMG_1.HEIC"),
+            kind: Kind::Heic,
+            width: 4032,
+            height: 3024,
+            time: 1_700_000_000,
+            bytes: 1234,
+            live: None,
+            gps: Some((38.7, -9.14)),
+        };
         ix.put(&m, 99).unwrap();
         assert!(matches!(ix.get(&m.rel, 1234, 99).unwrap(), Some(Known::Media(k)) if k.width == 4032 && k.kind == Kind::Heic));
         assert!(ix.get(&m.rel, 1234, 100).unwrap().is_none());
