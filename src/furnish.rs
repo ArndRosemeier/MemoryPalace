@@ -150,7 +150,7 @@ pub struct Furnished {
 }
 
 /// The settings machine needs this much free wall.
-const MACHINE_RUN: f32 = 3.5;
+const MACHINE_RUN: f32 = 3.2;
 
 /// Furnish the hall built from `plan` at `origin` (the console stands in
 /// the middle, clear of the walls, so nothing here comes near it).
