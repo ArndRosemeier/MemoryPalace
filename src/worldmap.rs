@@ -4,8 +4,11 @@
 //! coastlines. Painting takes a while at full size: `maproom.rs` runs it
 //! in the background and shows the last finished picture meanwhile.
 
+use ab_glyph::{Font, FontRef, PxScale, ScaleFont};
+
 use crate::engrave::{fbm, noise, Picture};
 use crate::geo::{project, MapView};
+use crate::places::Places;
 use engine::glam::DVec2;
 use engine::prelude::{EngineError, EngineResult};
 use tiny_skia::{FillRule, LineCap, LineJoin, Paint, PathBuilder, Pixmap, Rect, Stroke, Transform};
@@ -74,18 +77,23 @@ impl WorldMap {
     /// Paint the floor square of half-width `half` metres round the hall's
     /// middle for `view`, `px` pixels across. Pixel (0, 0) is the floor's
     /// north-west corner (x east, y south, as `MapView::to_floor`).
-    pub fn paint(&self, view: &MapView, half: f32, px: u32) -> Picture {
+    pub fn paint(&self, view: &MapView, half: f32, px: u32, places: Option<&Places>) -> Picture {
         let ppm = px as f64 / (2.0 * half as f64); // pixels per floor metre
         let s = view.scale() * ppm; // pixels per map unit
         let origin = view.centre - DVec2::splat(px as f64 * 0.5 / s);
-        self.paint_area(origin, s, px, px, ppm as f32, (0.0, 0.0))
+        let labels = places.map(|p| town_labels(p, origin, DVec2::splat(px as f64 / s), s / ppm)).unwrap_or_default();
+        let stone = Stone::new(px, px, ppm as f32, (0.0, 0.0));
+        self.paint_area(origin, s, px, px, ppm as f32, &stone, &labels)
     }
 
     /// Paint the map from `origin` (the top-left corner, map units) at `s`
     /// pixels per map unit into a `w` x `h` picture. `ppm` (pixels per metre
-    /// of the surface it lies on) and `off` (that corner's place on the
-    /// surface, metres) keep the stone's grain continuous across tiles.
-    pub fn paint_area(&self, origin: DVec2, s: f64, w: u32, h: u32, ppm: f32, off: (f32, f32)) -> Picture {
+    /// of the surface it lies on) sizes lines and lettering on the surface;
+    /// `stone` (made for this picture's place on the surface) keeps the
+    /// stone's grain continuous across tiles. `labels` are the towns to
+    /// name ([`town_labels`]), worked out for the whole surface so tiles agree.
+    #[allow(clippy::too_many_arguments)]
+    pub fn paint_area(&self, origin: DVec2, s: f64, w: u32, h: u32, ppm: f32, stone: &Stone, labels: &[TownLabel]) -> Picture {
         let mut pm = Pixmap::new(w, h).expect("map size");
         let (sea, land_c) = (tiny_skia::Color::from_rgba8(30, 54, 98, 255), tiny_skia::Color::from_rgba8(214, 197, 158, 255));
         pm.fill(sea);
@@ -193,8 +201,10 @@ impl WorldMap {
             }
         }
         let mut rgba = pm.take();
-        weather(&mut rgba, w, h, ppm, off);
-        Picture { w, h, rgba }
+        stone.apply(&mut rgba);
+        let mut pic = Picture { w, h, rgba };
+        draw_towns(&mut pic, labels, |m| to_px(m, 0.0), ppm);
+        pic
     }
 }
 
@@ -270,33 +280,208 @@ fn graticule_step(want: f64) -> f64 {
 
 /// The stone itself, which stays put on the floor while the map moves:
 /// cloudy veins in the cream, gold flecks in the lapis, fine scratches and
-/// worn, darker patches (nothing is smooth, Engine rule 13).
-fn weather(rgba: &mut [u8], w: u32, h: u32, ppm: f32, off: (f32, f32)) {
-    for y in 0..h {
-        for x in 0..w {
-            let i = ((y * w + x) * 4) as usize;
-            // Metres on the surface.
-            let (fx, fy) = (off.0 + x as f32 / ppm, off.1 + y as f32 / ppm);
-            let cloud = fbm(fx * 0.9, fy * 0.9, 71);
-            let vein = (1.0 - (fbm(fx * 0.35, fy * 0.35, 72) * 9.0).sin().abs()).powf(6.0);
-            let grime = fbm(fx * 0.18, fy * 0.18, 73);
-            let scratch = noise(fx * 40.0, fy * 0.6, 74) * noise(fx * 0.6, fy * 40.0, 75);
-            let [r, g, b] = [rgba[i] as f32, rgba[i + 1] as f32, rgba[i + 2] as f32];
-            let lapis = b > r + 25.0;
-            let mut k = 0.86 + cloud * 0.24 - vein * 0.12 - (grime - 0.5).max(0.0) * 0.35 - scratch * 0.05;
-            let mut add = [0.0f32; 3];
-            if lapis {
-                // Pyrite flecks.
-                let fleck = engine::rng::hash2i(76, (fx * 120.0) as i32, (fy * 120.0) as i32) & 0xffff;
-                if fleck < 90 {
-                    add = [120.0, 96.0, 40.0];
-                }
-                k += vein * 0.2;
+/// worn, darker patches (nothing is smooth, Engine rule 13). It depends
+/// only on the place on the surface, so it is worked out once per patch
+/// and kept: it was most of a painting's time (2 of 2.5 s for the wall).
+pub struct Stone {
+    w: u32,
+    h: u32,
+    /// Per pixel: brightness on cream, on lapis (x 1/180), and a pyrite fleck.
+    k: Vec<[u8; 3]>,
+}
+
+impl Stone {
+    /// The stone of a `w` x `h` picture at `ppm` pixels per metre whose
+    /// corner lies `off` metres into the surface. Rows on every core.
+    pub fn new(w: u32, h: u32, ppm: f32, off: (f32, f32)) -> Stone {
+        let mut k = vec![[0u8; 3]; (w * h) as usize];
+        let cores = std::thread::available_parallelism().map_or(4, |n| n.get());
+        let rows = (h as usize).div_ceil(cores).max(1);
+        std::thread::scope(|sc| {
+            for (band, chunk) in k.chunks_mut(rows * w as usize).enumerate() {
+                sc.spawn(move || {
+                    for (n, cell) in chunk.iter_mut().enumerate() {
+                        let (x, y) = ((n % w as usize) as f32, (band * rows + n / w as usize) as f32);
+                        // Metres on the surface.
+                        let (fx, fy) = (off.0 + x / ppm, off.1 + y / ppm);
+                        let cloud = fbm(fx * 0.9, fy * 0.9, 71);
+                        let vein = (1.0 - (fbm(fx * 0.35, fy * 0.35, 72) * 9.0).sin().abs()).powf(6.0);
+                        let grime = fbm(fx * 0.18, fy * 0.18, 73);
+                        let scratch = noise(fx * 40.0, fy * 0.6, 74) * noise(fx * 0.6, fy * 40.0, 75);
+                        let base = 0.86 + cloud * 0.24 - vein * 0.12 - (grime - 0.5).max(0.0) * 0.35 - scratch * 0.05;
+                        // Pyrite flecks in the lapis.
+                        let fleck = engine::rng::hash2i(76, (fx * 120.0) as i32, (fy * 120.0) as i32) & 0xffff < 90;
+                        let q = |v: f32| (v * 180.0).clamp(0.0, 255.0) as u8;
+                        *cell = [q(base), q(base + vein * 0.2), fleck as u8];
+                    }
+                });
             }
-            rgba[i] = (r * k + add[0]).clamp(0.0, 255.0) as u8;
-            rgba[i + 1] = (g * k + add[1]).clamp(0.0, 255.0) as u8;
-            rgba[i + 2] = (b * k + add[2]).clamp(0.0, 255.0) as u8;
-            rgba[i + 3] = 255;
+        });
+        Stone { w, h, k }
+    }
+
+    fn apply(&self, rgba: &mut [u8]) {
+        debug_assert_eq!(rgba.len(), (self.w * self.h * 4) as usize);
+        for (px, k) in rgba.chunks_exact_mut(4).zip(&self.k) {
+            let [r, g, b] = [px[0] as f32, px[1] as f32, px[2] as f32];
+            let lapis = b > r + 25.0;
+            let (f, add) = if lapis { (k[1] as f32 / 180.0, if k[2] == 1 { [120.0, 96.0, 40.0] } else { [0.0; 3] }) } else { (k[0] as f32 / 180.0, [0.0; 3]) };
+            px[0] = (r * f + add[0]).clamp(0.0, 255.0) as u8;
+            px[1] = (g * f + add[1]).clamp(0.0, 255.0) as u8;
+            px[2] = (b * f + add[2]).clamp(0.0, 255.0) as u8;
+            px[3] = 255;
+        }
+    }
+}
+
+/// A town to name on the map: where (map units), its name, and its
+/// lettering's height on the surface (metres).
+#[derive(Clone)]
+pub struct TownLabel {
+    pub at: DVec2,
+    pub name: String,
+    pub size: f32,
+}
+
+/// The least prominent rank of town shown when the whole world is
+/// `metres` across on the surface: none on the whole wall, capitals and
+/// world cities a little closer in, then ever smaller towns (Arnd: "major
+/// cities on the map when its a bit more detailed").
+fn ranks_shown(metres: f64) -> Option<u8> {
+    [(30.0, None), (70.0, Some(1)), (160.0, Some(2)), (400.0, Some(3)), (1000.0, Some(4)), (3000.0, Some(6)), (9000.0, Some(7))]
+        .into_iter()
+        .find(|&(m, _)| metres < m)
+        .map_or(Some(10), |(_, r)| r)
+}
+
+/// Dot radius and the gap kept round a name (metres on the surface).
+const DOT_M: f32 = 0.011;
+const LABEL_PAD_M: f32 = 0.025;
+
+/// The towns to name in the window from `origin` (map units) `span` wide
+/// and high, where one map unit is `metres` on the surface: the more
+/// prominent first, and none whose name would overlap one already placed.
+/// Work it out for the whole surface, so that every tile agrees.
+pub fn town_labels(places: &Places, origin: DVec2, span: DVec2, metres: f64) -> Vec<TownLabel> {
+    let Some(max_rank) = ranks_shown(metres) else {
+        return Vec::new();
+    };
+    let font = FontRef::try_from_slice(crate::engrave::PLATE_FONT).expect("plate font");
+    let unit_w = |name: &str| -> f32 {
+        let f = font.as_scaled(PxScale::from(1.0));
+        name.chars().map(|c| f.h_advance(f.glyph_id(c))).sum()
+    };
+    let mut cand: Vec<(u8, usize, DVec2)> = places
+        .list
+        .iter()
+        .enumerate()
+        .filter(|(_, t)| t.rank <= max_rank)
+        .map(|(i, t)| (t.rank, i, DVec2::new((t.lon as f64 + 180.0) / 360.0, project(t.lat as f64, t.lon as f64).y)))
+        .filter(|(_, _, m)| {
+            let d = *m - origin;
+            d.x >= 0.0 && d.y >= 0.0 && d.x <= span.x && d.y <= span.y
+        })
+        .collect();
+    cand.sort_by_key(|c| (c.0, c.1));
+    let mut placed: Vec<(f32, f32, f32, f32)> = Vec::new();
+    let mut out = Vec::new();
+    for (rank, i, m) in cand {
+        let town = &places.list[i];
+        let size = if rank <= 2 { 0.08 } else { 0.064 };
+        let d = (m - origin) * metres;
+        let (x, y) = (d.x as f32, d.y as f32);
+        let rect =
+            (x - DOT_M - LABEL_PAD_M, y - size * 0.6 - LABEL_PAD_M, x + DOT_M * 2.5 + unit_w(&town.name) * size + LABEL_PAD_M, y + size * 0.6 + LABEL_PAD_M);
+        if placed.iter().any(|r| rect.0 < r.2 && r.0 < rect.2 && rect.1 < r.3 && r.1 < rect.3) {
+            continue;
+        }
+        placed.push(rect);
+        out.push(TownLabel { at: m, name: town.name.clone(), size });
+    }
+    out
+}
+
+/// Ink dots and names for `labels`, a light halo under each name so it
+/// reads on lapis and cream alike. `to_px` puts a map point in the picture.
+fn draw_towns(pic: &mut Picture, labels: &[TownLabel], to_px: impl Fn(DVec2) -> (f32, f32), ppm: f32) {
+    if labels.is_empty() {
+        return;
+    }
+    let font = FontRef::try_from_slice(crate::engrave::PLATE_FONT).expect("plate font");
+    let (w, h) = (pic.w as i32, pic.h as i32);
+    let ink = [44.0f32, 28.0, 16.0];
+    let halo = [236.0f32, 222.0, 188.0];
+    let blend = |rgba: &mut [u8], x: i32, y: i32, c: [f32; 3], a: f32| {
+        if x < 0 || y < 0 || x >= w || y >= h || a <= 0.0 {
+            return;
+        }
+        let i = ((y * w + x) * 4) as usize;
+        for k in 0..3 {
+            rgba[i + k] = (rgba[i + k] as f32 * (1.0 - a) + c[k] * a) as u8;
+        }
+    };
+    for l in labels {
+        let (x, y) = to_px(l.at);
+        let size = l.size * ppm;
+        let r = DOT_M * ppm;
+        let f = font.as_scaled(PxScale::from(size));
+        let width: f32 = l.name.chars().map(|c| f.h_advance(f.glyph_id(c))).sum();
+        // Off the picture: tiles draw only the names that touch them.
+        if x + r * 2.5 + width < -2.0 || x - r - 2.0 > w as f32 || y + size < -2.0 || y - size > h as f32 {
+            continue;
+        }
+        // The dot: ink with a cream ring.
+        let ri = (r + 2.0).ceil() as i32;
+        let (cx, cy) = (x.floor() as i32, y.floor() as i32);
+        for dy in -ri..=ri {
+            for dx in -ri..=ri {
+                let (px, py) = (cx + dx, cy + dy);
+                let d = ((px as f32 + 0.5 - x).powi(2) + (py as f32 + 0.5 - y).powi(2)).sqrt();
+                blend(&mut pic.rgba, px, py, halo, (r + 1.6 - d).clamp(0.0, 1.0) * 0.8);
+                blend(&mut pic.rgba, px, py, ink, (r - d).clamp(0.0, 1.0));
+            }
+        }
+        // The name: its coverage once, then a halo (spread out) and the ink.
+        let x0 = x + r * 2.5;
+        let baseline = y + (f.ascent() + f.descent()) * 0.5;
+        let (bw, bh) = (width.ceil() as i32 + 10, (size * 1.6).ceil() as i32 + 10);
+        let (bx, by) = (x0.floor() as i32 - 5, (baseline - f.ascent()).floor() as i32 - 5);
+        let mut cov = vec![0.0f32; (bw * bh) as usize];
+        let mut pen = x0;
+        for c in l.name.chars() {
+            let id = f.glyph_id(c);
+            let glyph = id.with_scale_and_position(PxScale::from(size), ab_glyph::point(pen, baseline));
+            pen += f.h_advance(id);
+            if let Some(o) = font.outline_glyph(glyph) {
+                let b = o.px_bounds();
+                o.draw(|gx, gy, v| {
+                    let (px, py) = (b.min.x as i32 + gx as i32 - bx, b.min.y as i32 + gy as i32 - by);
+                    if px >= 0 && py >= 0 && px < bw && py < bh {
+                        let i = (py * bw + px) as usize;
+                        cov[i] = (cov[i] + v).min(1.0);
+                    }
+                });
+            }
+        }
+        let spread = (size * 0.1).clamp(1.0, 4.0) as i32;
+        for py in 0..bh {
+            for px in 0..bw {
+                let mut m = 0.0f32;
+                for dy in -spread..=spread {
+                    for dx in -spread..=spread {
+                        let (qx, qy) = (px + dx, py + dy);
+                        if qx >= 0 && qy >= 0 && qx < bw && qy < bh {
+                            m = m.max(cov[(qy * bw + qx) as usize]);
+                        }
+                    }
+                }
+                blend(&mut pic.rgba, bx + px, by + py, halo, m * 0.75);
+            }
+        }
+        for py in 0..bh {
+            for px in 0..bw {
+                blend(&mut pic.rgba, bx + px, by + py, ink, cov[(py * bw + px) as usize]);
+            }
         }
     }
 }
@@ -355,6 +540,25 @@ mod tests {
     }
 
     #[test]
+    fn towns_are_named_only_closer_in_and_their_names_never_overlap() {
+        let places = Places::load().expect("places.bin");
+        let world = DVec2::new(1.0, 0.8);
+        // The whole world on a 20 m wall: no names yet.
+        assert!(town_labels(&places, DVec2::ZERO, world, 20.0).is_empty());
+        // Europe on a wall that is 300 m to the world: some names, apart.
+        let (origin, span) = (DVec2::new(0.47, 0.3), DVec2::new(0.1, 0.08));
+        let names = town_labels(&places, origin, span, 300.0);
+        assert!(names.len() >= 5, "{}", names.len());
+        assert!(names.iter().any(|n| n.name == "Paris"), "capitals first");
+        for (i, a) in names.iter().enumerate() {
+            for b in &names[i + 1..] {
+                let d = (a.at - b.at) * 300.0;
+                assert!(d.x.abs() > 0.05 || d.y.abs() > 0.1, "{} and {} overlap", a.name, b.name);
+            }
+        }
+    }
+
+    #[test]
     fn the_packed_map_loads() {
         let m = WorldMap::load().expect("world.bin");
         assert!(m.land.len() > 1000 && m.lakes.len() > 100 && m.rivers.len() > 100);
@@ -368,7 +572,7 @@ mod tests {
         let mut v = MapView::world();
         v.centre = project(38.7, -9.1);
         v.zoom = 4.0;
-        let pic = m.paint(&v, 14.0, 64);
+        let pic = m.paint(&v, 14.0, 64, None);
         let at = |x: u32, y: u32| {
             let i = ((y * 64 + x) * 4) as usize;
             [pic.rgba[i], pic.rgba[i + 1], pic.rgba[i + 2]]

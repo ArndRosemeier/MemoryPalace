@@ -73,7 +73,7 @@ pub struct MapRoom {
     drag: Option<(DVec2, DVec2)>,
     wall: Option<WallMap>,
     points: Vec<(usize, DVec2)>,
-    places: crate::places::Places,
+    places: Arc<crate::places::Places>,
     /// The town each picture is named after, by library index.
     town_of: Vec<Option<u32>>,
     disc: Option<(EntityId, MapView)>,
@@ -106,7 +106,7 @@ impl MapRoom {
             drag: None,
             wall: None,
             points: Vec::new(),
-            places: crate::places::Places::load()?,
+            places: Arc::new(crate::places::Places::load()?),
             town_of: Vec::new(),
             disc: None,
             rim: None,
@@ -236,7 +236,7 @@ impl MapRoom {
                 self.raise_rim(world)?;
                 self.start_painting();
                 let room = &palace.rooms[&n];
-                self.wall = WallMap::raise(world, self.map.clone(), &room.plan, room.origin)?;
+                self.wall = WallMap::raise(world, self.map.clone(), self.places.clone(), &room.plan, room.origin)?;
                 if let Some(w) = &mut self.wall {
                     w.mark(world, self.area)?;
                 }
@@ -380,9 +380,9 @@ impl MapRoom {
     }
 
     fn start_painting(&mut self) {
-        let map = self.map.clone();
+        let (map, places) = (self.map.clone(), self.places.clone());
         let v = self.view;
-        if let Ok(job) = Job::start("map floor", move || map.paint(&v, MAP_R, PAINT_PX)) {
+        if let Ok(job) = Job::start("map floor", move || map.paint(&v, MAP_R, PAINT_PX, Some(&places))) {
             self.painting = Some((job, v));
         }
     }

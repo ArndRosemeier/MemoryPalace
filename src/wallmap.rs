@@ -8,6 +8,7 @@
 //! it zooms the map round the pointer (Arnd), from the whole world down to
 //! a town.
 
+use std::collections::HashMap;
 use std::sync::Arc;
 
 use engine::glam::DVec2;
@@ -16,8 +17,9 @@ use engine::prelude::*;
 
 use crate::engrave::Picture;
 use crate::geo::project;
+use crate::places::Places;
 use crate::plan::Plan;
-use crate::worldmap::WorldMap;
+use crate::worldmap::{town_labels, Stone, WorldMap};
 
 /// The map's top and bottom latitudes.
 const TOP_LAT: f64 = 80.0;
@@ -38,7 +40,13 @@ const NEAR_PPM: [(f32, f32); 2] = [(2.4, 1500.0), (5.0, 700.0)];
 pub const ZOOM_STEP: f64 = 1.5;
 const MAX_ZOOM: f64 = 4096.0;
 /// Seconds after the last notch before the map is painted anew.
-const SETTLE: f32 = 0.2;
+const SETTLE: f32 = 0.15;
+/// Pixels per metre of the stand-in shown at once on a wheel notch: the
+/// last painting stretched to the new view (Arnd: the zoom lagged by
+/// seconds behind the wheel).
+const PREVIEW_PPM: f32 = 105.0;
+/// Stone grain kept for this many close-up tiles.
+const STONE_CACHE: usize = 24;
 
 struct Panel {
     /// Lower left corner of the map on this panel (world), and its axes.
@@ -61,8 +69,11 @@ struct Tile {
     base: Option<Picture>,
 }
 
+type Painted<T> = Job<(Picture, T)>;
+
 pub struct WallMap {
     map: Arc<WorldMap>,
+    places: Arc<Places>,
     panels: Vec<Panel>,
     /// Whole map length and height (metres).
     length: f32,
@@ -75,9 +86,17 @@ pub struct WallMap {
     generation: u32,
     /// Seconds until a new base painting starts (after zooming).
     repaint_in: Option<f32>,
-    base_job: Option<(u32, Job<Picture>)>,
+    base_job: Option<(u32, Painted<Arc<Vec<Stone>>>)>,
     /// A tile being painted finer: (tile, ppm, generation, job).
-    job: Option<(usize, f32, u32, Job<Picture>)>,
+    job: Option<(usize, f32, u32, Painted<Arc<Stone>>)>,
+    /// The stone grain of the base painting's bands, and of close tiles
+    /// (tile, ppm): the same for every view, so worked out once.
+    base_stone: Option<Arc<Vec<Stone>>>,
+    tile_stone: HashMap<(usize, u32), Arc<Stone>>,
+    /// The last base painting and the view it shows (corner, unit), which
+    /// a zoom stretches at once until the new one is painted.
+    last: Option<(DVec2, f64, Arc<Picture>)>,
+    preview_due: bool,
     fixed: Vec<EntityId>,
     lamps: Vec<LampId>,
     marks: Vec<EntityId>,
@@ -101,7 +120,7 @@ fn y_bottom() -> f64 {
 impl WallMap {
     /// Hang the map on the two neighbouring walls of `plan` (a room at
     /// `origin`) that are free of doors, seen from the hall's middle.
-    pub fn raise(world: &mut World, map: Arc<WorldMap>, plan: &Plan, origin: Vec3) -> EngineResult<Option<WallMap>> {
+    pub fn raise(world: &mut World, map: Arc<WorldMap>, places: Arc<Places>, plan: &Plan, origin: Vec3) -> EngineResult<Option<WallMap>> {
         let n = plan.floor.len();
         let busy = |e: usize| plan.doors.iter().any(|d| d.edge == e % n);
         let Some(first) = [n / 4, 3 * n / 4, n / 4 - 1, 3 * n / 4 - 1].into_iter().find(|&e| !busy(e) && !busy(e + 1)) else {
@@ -146,6 +165,7 @@ impl WallMap {
         let height = ((y_bottom() - y_top()) * length as f64) as f32;
         let mut wall = WallMap {
             map,
+            places,
             panels,
             length,
             height,
@@ -156,6 +176,10 @@ impl WallMap {
             repaint_in: None,
             base_job: None,
             job: None,
+            base_stone: None,
+            tile_stone: HashMap::new(),
+            last: None,
+            preview_due: false,
             fixed: Vec::new(),
             lamps: Vec::new(),
             marks: Vec::new(),
@@ -213,13 +237,65 @@ impl WallMap {
         (w.x as f32, w.y as f32)
     }
 
+    /// The whole view in map units, and metres on the wall per map unit.
+    fn window(&self) -> (DVec2, DVec2, f64) {
+        (self.corner, DVec2::new(self.length as f64, self.height as f64) * self.unit, 1.0 / self.unit)
+    }
+
+    /// Paint the whole map at [`BASE_PPM`] in the background, in bands
+    /// on every core.
     fn start_base(&mut self) {
-        let m = self.map.clone();
+        let (m, places, stones) = (self.map.clone(), self.places.clone(), self.base_stone.clone());
         let (w, h) = ((self.length * BASE_PPM) as u32, (self.height * BASE_PPM) as u32);
-        let (origin, s) = (self.corner, BASE_PPM as f64 / self.unit);
-        if let Ok(job) = Job::start("wall map", move || m.paint_area(origin, s, w, h, BASE_PPM, (0.0, 0.0))) {
+        let (origin, span, metres) = self.window();
+        let s = BASE_PPM as f64 * metres;
+        let work = move || {
+            let labels = town_labels(&places, origin, span, metres);
+            let cores = std::thread::available_parallelism().map_or(4, |n| n.get()) as u32;
+            let rows = h.div_ceil(cores).max(1);
+            let bands: Vec<(u32, u32)> = (0..h).step_by(rows as usize).map(|y0| (y0, rows.min(h - y0))).collect();
+            let stones = stones.unwrap_or_else(|| Arc::new(bands.iter().map(|&(y0, bh)| Stone::new(w, bh, BASE_PPM, (0.0, y0 as f32 / BASE_PPM))).collect()));
+            let parts: Vec<Picture> = std::thread::scope(|sc| {
+                let (m, labels) = (&m, &labels);
+                let running: Vec<_> = bands
+                    .iter()
+                    .zip(stones.iter())
+                    .map(|(&(y0, bh), st)| sc.spawn(move || m.paint_area(origin + DVec2::new(0.0, y0 as f64 / s), s, w, bh, BASE_PPM, st, labels)))
+                    .collect();
+                running.into_iter().map(|r| r.join().expect("a band of the wall map")).collect()
+            });
+            let mut rgba = Vec::with_capacity((w * h * 4) as usize);
+            for p in parts {
+                rgba.extend_from_slice(&p.rgba);
+            }
+            (Picture { w, h, rgba }, stones)
+        };
+        if let Ok(job) = Job::start("wall map", work) {
             self.base_job = Some((self.generation, job));
         }
+    }
+
+    /// Every tile at once from the last painting, stretched to the view
+    /// now (sea where it did not reach), until the new one is painted.
+    fn preview(&mut self, world: &mut World) -> EngineResult<()> {
+        let Some((c0, u0, full)) = self.last.clone() else {
+            return Ok(());
+        };
+        for k in 0..self.tiles.len() {
+            let (t, v) = (self.tiles[k].t, self.tiles[k].v);
+            let (w, h) = (((t.1 - t.0) * PREVIEW_PPM).ceil() as u32, ((v.1 - v.0) * PREVIEW_PPM).ceil() as u32);
+            let mut rgba = vec![0u8; (w * h * 4) as usize];
+            for j in 0..h {
+                for i in 0..w {
+                    let m = self.to_map(t.0 + (i as f32 + 0.5) / PREVIEW_PPM, v.0 + (j as f32 + 0.5) / PREVIEW_PPM);
+                    let old = (m - c0) / u0 * BASE_PPM as f64 - DVec2::splat(0.5);
+                    let o = ((j * w + i) * 4) as usize;
+                    rgba[o..o + 4].copy_from_slice(&bilinear(&full, old.x, old.y));
+                }
+            }
+            self.show(world, k, Picture { w, h, rgba }, PREVIEW_PPM)?;
+        }
+        Ok(())
     }
 
     /// Zoom by `factor` (over 1: closer) keeping the map point under
@@ -244,6 +320,7 @@ impl WallMap {
         self.generation += 1;
         self.repaint_in = Some(SETTLE);
         self.job = None;
+        self.preview_due = true;
     }
 
     /// Zoom by `factor` round a map point that is on the wall now.
@@ -297,33 +374,39 @@ impl WallMap {
     /// One frame: take finished paintings, and paint the tiles near `eye`
     /// finer (one at a time, nearest first); far tiles go back to the base.
     pub fn frame(&mut self, world: &mut World, eye: Vec3, dt: f32) -> EngineResult<()> {
-        if let Some(left) = &mut self.repaint_in {
-            *left -= dt;
-            if *left <= 0.0 {
-                self.repaint_in = None;
-                self.start_base();
-            }
+        if std::mem::take(&mut self.preview_due) {
+            self.preview(world)?;
         }
         if let Some((generation, job)) = &self.base_job {
             if let Some(result) = job.poll() {
                 let fresh = *generation == self.generation;
                 self.base_job = None;
-                let full = result.map_err(EngineError::InvalidValue)?;
-                if !fresh {
-                    return Ok(());
+                let (full, stones) = result.map_err(EngineError::InvalidValue)?;
+                self.base_stone = Some(stones);
+                if fresh {
+                    for k in 0..self.tiles.len() {
+                        let (t, v) = (self.tiles[k].t, self.tiles[k].v);
+                        let pic = crop(
+                            &full,
+                            (t.0 * BASE_PPM) as u32,
+                            (v.0 * BASE_PPM) as u32,
+                            ((t.1 - t.0) * BASE_PPM).ceil() as u32,
+                            ((v.1 - v.0) * BASE_PPM).ceil() as u32,
+                        );
+                        self.tiles[k].base = Some(pic.clone());
+                        self.show(world, k, pic, BASE_PPM)?;
+                    }
+                    self.last = Some((self.corner, self.unit, Arc::new(full)));
                 }
-                for k in 0..self.tiles.len() {
-                    let (t, v) = (self.tiles[k].t, self.tiles[k].v);
-                    let pic = crop(
-                        &full,
-                        (t.0 * BASE_PPM) as u32,
-                        (v.0 * BASE_PPM) as u32,
-                        ((t.1 - t.0) * BASE_PPM).ceil() as u32,
-                        ((v.1 - v.0) * BASE_PPM).ceil() as u32,
-                    );
-                    self.tiles[k].base = Some(pic.clone());
-                    self.show(world, k, pic, BASE_PPM)?;
-                }
+            }
+        }
+        // A new painting starts once the wheel rests, and only when the
+        // last one is done: fast turning used to pile paintings up.
+        if let Some(left) = &mut self.repaint_in {
+            *left -= dt;
+            if *left <= 0.0 && self.base_job.is_none() {
+                self.repaint_in = None;
+                self.start_base();
             }
         }
         if self.base_job.is_some() || self.repaint_in.is_some() {
@@ -333,7 +416,11 @@ impl WallMap {
             if let Some(result) = job.poll() {
                 let (k, ppm, fresh) = (*k, *ppm, *generation == self.generation);
                 self.job = None;
-                let pic = result.map_err(EngineError::InvalidValue)?;
+                let (pic, stone) = result.map_err(EngineError::InvalidValue)?;
+                if self.tile_stone.len() >= STONE_CACHE {
+                    self.tile_stone.clear();
+                }
+                self.tile_stone.insert((k, ppm as u32), stone);
                 if fresh && self.want(k, eye) == ppm {
                     self.show(world, k, pic, ppm)?;
                 }
@@ -356,9 +443,17 @@ impl WallMap {
                 let (t, v) = (self.tiles[k].t, self.tiles[k].v);
                 let (w, h) = (((t.1 - t.0) * ppm).ceil() as u32, ((v.1 - v.0) * ppm).ceil() as u32);
                 let origin = self.to_map(t.0, v.0);
-                let s = ppm as f64 / self.unit;
-                let m = self.map.clone();
-                if let Ok(job) = Job::start("wall map tile", move || m.paint_area(origin, s, w, h, ppm, (t.0, v.0))) {
+                let (corner, span, metres) = self.window();
+                let s = ppm as f64 * metres;
+                let (m, places) = (self.map.clone(), self.places.clone());
+                let stone = self.tile_stone.get(&(k, ppm as u32)).cloned();
+                let work = move || {
+                    // Names worked out for the whole wall, so tiles agree.
+                    let labels = town_labels(&places, corner, span, metres);
+                    let stone = stone.unwrap_or_else(|| Arc::new(Stone::new(w, h, ppm, (t.0, v.0))));
+                    (m.paint_area(origin, s, w, h, ppm, &stone, &labels), stone)
+                };
+                if let Ok(job) = Job::start("wall map tile", work) {
                     self.job = Some((k, ppm, self.generation, job));
                 }
             }
@@ -481,6 +576,26 @@ impl WallMap {
 }
 
 /// A part of a picture (clamped to it).
+/// The colour of `pic` at pixel (x, y), between pixels; sea outside it.
+fn bilinear(pic: &Picture, x: f64, y: f64) -> [u8; 4] {
+    let sea = [34u8, 58, 100, 255];
+    if x < -0.5 || y < -0.5 || x > pic.w as f64 - 0.5 || y > pic.h as f64 - 0.5 {
+        return sea;
+    }
+    let (x, y) = (x.clamp(0.0, pic.w as f64 - 1.0), y.clamp(0.0, pic.h as f64 - 1.0));
+    let (x0, y0) = (x.floor() as u32, y.floor() as u32);
+    let (x1, y1) = ((x0 + 1).min(pic.w - 1), (y0 + 1).min(pic.h - 1));
+    let (fx, fy) = ((x - x0 as f64) as f32, (y - y0 as f64) as f32);
+    let at = |x: u32, y: u32, c: usize| pic.rgba[((y * pic.w + x) * 4) as usize + c] as f32;
+    let mut out = [255u8; 4];
+    for (c, o) in out.iter_mut().enumerate().take(3) {
+        let top = at(x0, y0, c) * (1.0 - fx) + at(x1, y0, c) * fx;
+        let bottom = at(x0, y1, c) * (1.0 - fx) + at(x1, y1, c) * fx;
+        *o = (top * (1.0 - fy) + bottom * fy) as u8;
+    }
+    out
+}
+
 fn crop(p: &Picture, x: u32, y: u32, w: u32, h: u32) -> Picture {
     let (w, h) = (w.min(p.w.saturating_sub(x)).max(1), h.min(p.h.saturating_sub(y)).max(1));
     let mut rgba = Vec::with_capacity((w * h * 4) as usize);

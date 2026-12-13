@@ -2,6 +2,10 @@
 
 Newest first. Every push to main adds one entry: `python tools/bump_version.py "what it brings"`.
 
+## 0.102 (2026-12-13)
+
+- The wall map zooms at once under the wheel (the sharp picture follows in a moment), and towns are named on it and on the floor once you zoom in a little: capitals first, smaller towns closer in
+
 ## 0.101 (2026-12-13)
 
 - Big rooms flicker less: only up to 24 real lamps light the pictures (neighbours on a wall share one), and the bounce light holds steady once you stand still

@@ -35,6 +35,7 @@
 | `palace::rug_tests::a_big_room_gets_a_capped_number_of_real_lamps` | 160 pictures get at most 24 real lamps; a small room keeps one per picture |
 | `version::tests::the_changelog_starts_with_a_version_and_every_entry_has_notes` | the version under the medallion and What's new read from CHANGELOG.md |
 | `wallmap::tests::a_crop_takes_the_right_pixels` | wall map tiles are cut from the right part of the painted map |
+| `worldmap::tests::towns_are_named_only_closer_in_and_their_names_never_overlap` | no town names on the whole wall, capitals once zoomed in, no two names on top of each other |
 | `plan::tests::the_round_hall_holds_its_doors_and_is_counter_clockwise` | the map hall's shape |
 
 ## Verify run (slow, by hand)
@@ -182,7 +183,7 @@ See the landing sections below.
 - Places, own synthetic folder `/tmp/geomedia` (79 JPEGs with EXIF GPS round 12 cities, 3 without): `PALACE_VIEW=map` passed with 4 doors
   (Reykjavík, Porto and 7 more; Cape Town; Tokyo; Sydney); `PALACE_MAP_OPEN=1` shows the Cape Town gallery through the open door;
   `PALACE_VIEW=machine` (settings machine, `PALACE_MACHINE_BACK`), z-fight scan 0 pairs.
-  `PALACE_MAP_SELECT=-12,35,25,62` lays Europe on the floor (doors Paris, Berlin and Hamburg, Rome and Munich, ...); `PALACE_MAP_YAW=78.5 PALACE_MAP_BACK=-10.5 PALACE_MAP_PITCH=8` stands 3.5 m from the wall map (tiles repainted finer, rivers show). With and without a selection. `PALACE_WALL_ZOOM=lon,lat,times` zooms the wall map (Lisbon at 200: Tagus estuary, sea blue). `PALACE_MAP_OPEN=1 PALACE_MAP_TRIP=1` (a door of a few hundred pictures) goes two rooms deep and back: check "the map hall stays standing behind its door". `PALACE_ZFIGHT=1` on `map` and `hall`: 0 fighting pairs.
+  `PALACE_MAP_SELECT=-12,35,25,62` lays Europe on the floor (doors Paris, Berlin and Hamburg, Rome and Munich, ...); `PALACE_MAP_YAW=78.5 PALACE_MAP_BACK=-10.5 PALACE_MAP_PITCH=8` stands 3.5 m from the wall map (tiles repainted finer, rivers show). With and without a selection. `PALACE_WALL_ZOOM=lon,lat,times` zooms the wall map (Lisbon at 200: Tagus estuary, sea blue; `6,48,8` from the wall: Madrid, Barcelona, Rome, Naples named, the stretched stand-in shows on the next frame). `PALACE_MAP_OPEN=1 PALACE_MAP_TRIP=1` (a door of a few hundred pictures) goes two rooms deep and back: check "the map hall stays standing behind its door". `PALACE_ZFIGHT=1` on `map` and `hall`: 0 fighting pairs.
 - Not run: a walk through an obelisk door in a verify run (by hand on Arnd's PC), the 1800-frame demo.
 
 ## Landing 11 (videos: poster, play button, playback with sound), 2026-12-13

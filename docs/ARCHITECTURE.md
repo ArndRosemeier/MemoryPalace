@@ -40,10 +40,10 @@
 - `index.rs`: SQLite index (rusqlite, WAL), cache folder location.
 - `layout.rs`: grouping into a tree: one wing per `Sort` (Folders, Months, Places) off the entrance hall, halls and galleries below; Months is a hall of years, each with its month galleries.
 - `geo.rs`: Web Mercator, the map view (centre, zoom about the feet) and the map hall's doors: pictures gathered by fixed nested cells, finer when zoomed in.
-- `worldmap.rs`: the map floor painted with tiny-skia from Natural Earth (`assets/map/world.bin`, 1:10m `world10.bin` for close views and wall map tiles): lapis sea, cream land, brass coasts, lakes, rivers, graticule, stone weathering; the brass compass rim.
+- `worldmap.rs`: the map floor painted with tiny-skia from Natural Earth (`assets/map/world.bin`, 1:10m `world10.bin` for close views and wall map tiles): lapis sea, cream land, brass coasts, lakes, rivers, graticule, stone weathering (`Stone`, worked out once per patch), town names (`town_labels`, by rank and zoom, no overlaps); the brass compass rim.
 - `places.rs`: town names for the map doors (Natural Earth populated places, `assets/map/places.bin`): each picture is pinned to the most prominent town within 60 km.
 - `machine.rs`: the settings machine in the entrance hall (on the longest free wall run, `furnish::Furnished::machine`): four levers over brass scales (picture lights, room lights, walk speed, turn speed), a knife switch (vsync), a three-stop dial (quality), a frames-a-second gauge; changes go to `Settings` and are saved.
-- `wallmap.rs`: the wall map in the Places hall: the world (80° N to 60° S) on two framed panels, cut into tiles painted finer near the visitor (210, 700, 1500 px/m), a ray hit test, the gilt mark of a dragged area.
+- `wallmap.rs`: the wall map in the Places hall: the world (80° N to 60° S) on two framed panels, cut into tiles painted finer near the visitor (210, 700, 1500 px/m), a ray hit test, the gilt mark of a dragged area; a wheel zoom stretches the last painting at once, then repaints in bands on every core.
 - `maproom.rs`: the Places map hall: floor disc painted in the background for the area marked on the wall map (click and drag), obelisk doors for the pictures inside it that rise and sink, a door that swings open into a gallery made for it (`Palace::open_side`), lamps over the map.
 - `settings.rs`: the last folder and the visitor's last place (`Spot`), between starts.
 - `browse.rs`: the folder selector's listing (drives, the way up, subfolders; unreadable folders say why).
