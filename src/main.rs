@@ -93,6 +93,10 @@ struct App {
     /// The console in the entrance hall, and its meshes.
     console: Option<console::Console>,
     kit: console::Kit,
+    /// Where the entrance hall stood when the console was raised: the hall
+    /// is taken down when the visitor walks far off and built again,
+    /// maybe in another place, and the console must follow it.
+    console_hall: Option<Vec3>,
     /// A folder the console asked to open, waiting for the fade to black.
     opening: Option<PathBuf>,
     settings: settings::Settings,
@@ -166,6 +170,7 @@ fn main() -> EngineResult<()> {
         cache,
         console: None,
         kit: console::Kit::load()?,
+        console_hall: None,
         opening: None,
         settings,
         stage: None,
@@ -286,6 +291,7 @@ impl App {
             c.clear(world);
         }
         self.console = Some(console::Console::raise(world, &self.kit, palace, self.root.as_deref())?);
+        self.console_hall = palace.rooms.get(&Tree::ROOT).map(|r| r.origin);
         Ok(())
     }
 
@@ -437,6 +443,11 @@ impl App {
             if room != palace.current {
                 palace.ensure_around(world, room)?;
             }
+        }
+        // The entrance hall built again (after a walk far off): the console follows.
+        let hall_at = palace.rooms.get(&Tree::ROOT).map(|r| r.origin);
+        if hall_at.is_some() && hall_at != self.console_hall {
+            self.raise_console(world, palace)?;
         }
         palace.tick_lights(world, frame.dt)?;
         let (yaw, pitch) = walker.view();

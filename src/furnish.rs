@@ -89,8 +89,8 @@ const UPPER_ROW_Y: f32 = 3.85;
 
 /// Room left between pieces on a run.
 const GAP: f32 = 0.22;
-/// Out from the wall line, past the dado.
-const OFF_WALL: f32 = 0.08;
+/// Out from the wall line, past the dado (its rail stands 0.13 m out).
+const OFF_WALL: f32 = 0.14;
 /// The order pieces are dealt in along the walls (a cabinet and shelves
 /// first, as in the reference, then a standing piece between).
 const DEAL: [Piece; 10] = [
@@ -151,7 +151,7 @@ pub struct Furnished {
 pub fn furnish(world: &mut World, kit: &HallKit, plan: &Plan, origin: Vec3) -> EngineResult<Furnished> {
     let mut out = Furnished { entities: Vec::new(), lamps: Vec::new(), solids: Vec::new() };
     let mut deal = 0usize;
-    let mut placed: Vec<(&ModelScene, Place)> = Vec::new();
+    let mut placed: Vec<(&ModelScene, Place, String)> = Vec::new();
     let mut valves: Vec<Place> = Vec::new();
     let mut pipes: Vec<(Vec3, Vec3)> = Vec::new();
     let title_edge = plan.title_spot(None).map(|t| t.edge);
@@ -166,7 +166,8 @@ pub fn furnish(world: &mut World, kit: &HallKit, plan: &Plan, origin: Vec3) -> E
             for (piece, mid) in fill_run(r1 - r0 - 0.4, &mut deal) {
                 let s = r0 + 0.2 + mid;
                 let (w, depth, against) = piece.size();
-                let out_m = if against { OFF_WALL } else { OFF_WALL + 0.25 + depth * 0.5 };
+                // Standing props are centred on their origin (AssetGenerator settles them).
+                let out_m = if against { OFF_WALL + depth * 0.5 } else { OFF_WALL + 0.25 + depth * 0.5 };
                 let at = wall(s, out_m, 0.0);
                 let model = match piece {
                     Piece::Bookshelf => &kit.bookshelf,
@@ -184,9 +185,9 @@ pub fn furnish(world: &mut World, kit: &HallKit, plan: &Plan, origin: Vec3) -> E
                     Piece::Globe => 20.0,
                     _ => 0.0,
                 };
-                placed.push((model, Place::new(at.x, at.y, at.z).with_yaw_deg(yaw + turn)));
+                placed.push((model, Place::new(at.x, at.y, at.z).with_yaw_deg(yaw + turn), format!("hall {piece:?}").to_lowercase()));
                 // The footprint, as a box out from the wall.
-                let (near, far) = if against { (OFF_WALL, OFF_WALL + depth) } else { (out_m - depth * 0.5, out_m + depth * 0.5) };
+                let (near, far) = (out_m - depth * 0.5, out_m + depth * 0.5);
                 let corners = [wall(s - w * 0.5, near, 0.0), wall(s + w * 0.5, near, 0.0), wall(s + w * 0.5, far, 0.0), wall(s - w * 0.5, far, 0.0)];
                 for k in 0..4 {
                     let (p, q) = (corners[k], corners[(k + 1) % 4]);
@@ -196,7 +197,7 @@ pub fn furnish(world: &mut World, kit: &HallKit, plan: &Plan, origin: Vec3) -> E
                 if !against {
                     let pic = wall(s, 0.03, 2.05);
                     let (m, y) = if piece == Piece::Armchair { (&kit.wheel, 2.0) } else { (&kit.frame, 2.05) };
-                    placed.push((m, Place::new(pic.x, y, pic.z).with_yaw_deg(yaw)));
+                    placed.push((m, Place::new(pic.x, y, pic.z).with_yaw_deg(yaw), "hall picture".into()));
                 }
                 // A lamp in the reading lamp's shade.
                 if piece == Piece::Armchair {
@@ -228,7 +229,7 @@ pub fn furnish(world: &mut World, kit: &HallKit, plan: &Plan, origin: Vec3) -> E
                     let s = r0 + (r1 - r0) * (k as f32 + 0.5) / count as f32;
                     let p = wall(s, 0.03, UPPER_ROW_Y);
                     let wheel = (e + k) % 5 == 2;
-                    placed.push((if wheel { &kit.wheel } else { &kit.frame }, Place::new(p.x, p.y, p.z).with_yaw_deg(yaw)));
+                    placed.push((if wheel { &kit.wheel } else { &kit.frame }, Place::new(p.x, p.y, p.z).with_yaw_deg(yaw), "hall upper picture".into()));
                 }
             }
         }
@@ -238,7 +239,7 @@ pub fn furnish(world: &mut World, kit: &HallKit, plan: &Plan, origin: Vec3) -> E
         if !plan.reflex(e) {
             let diag = (n + next_n).normalize_or_zero();
             let c = origin + Vec3::new(b.x + diag.x * 0.85, 0.0, b.y + diag.y * 0.85);
-            placed.push((&kit.palm, Place::new(c.x, 0.0, c.z).with_yaw_deg(yaw + 30.0)));
+            placed.push((&kit.palm, Place::new(c.x, 0.0, c.z).with_yaw_deg(yaw + 30.0), "hall corner palm".into()));
             let q = Vec2::new(c.x, c.z);
             let r = 0.45;
             let box4 = [q + Vec2::new(-r, -r), q + Vec2::new(r, -r), q + Vec2::new(r, r), q + Vec2::new(-r, r)];
@@ -250,10 +251,10 @@ pub fn furnish(world: &mut World, kit: &HallKit, plan: &Plan, origin: Vec3) -> E
         let y = plan.height - 0.95;
         pipes.push((wall(0.2, 0.2, y), wall(len - 0.2, 0.2, y)));
     }
-    for (model, place) in placed {
+    for (model, place, name) in placed {
         for part in &model.parts {
             let id = world.place(part.clone(), place)?;
-            world.set_name(id, "hall furnishing");
+            world.set_name(id, name.clone());
             out.entities.push(id);
         }
     }
