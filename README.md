@@ -7,7 +7,14 @@ lie anywhere. Built on [the Engine](https://github.com/ArndRosemeier/Engine).
 Milestone 1 (this state): walk the palace, photos only. Videos hang as dark
 panels with their name; playback comes in milestone 4.
 
-## Run it
+## Download
+
+Windows installer (free, MIT): [MemoryPalace-Setup.exe](https://github.com/ArndRosemeier/MemoryPalace/releases/latest/download/MemoryPalace-Setup.exe),
+built by CI from every push to main (`.github/workflows/windows-installer.yml`,
+`installer/palace.iss`). The website is in `site/` (static files; how to put
+it on a server: `site/UPLOAD.md`).
+
+## Run it from source
 
 On Windows, double-click `start.bat`: it fetches the newest version, builds and
 starts (pass a folder to it, or pick one in the dialog). Otherwise:

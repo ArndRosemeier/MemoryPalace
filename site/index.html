@@ -1,0 +1,256 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Memory Palace: walk through your photos</title>
+<meta name="description" content="Memory Palace turns your photo and video folder into a palace you can walk through: galleries with gilt frames, a hall for every year, a world map of the places you have been. Free and open source, for Windows.">
+<meta property="og:title" content="Memory Palace: walk through your photos">
+<meta property="og:description" content="Your photo library, raised as a palace you walk through. Free and open source, for Windows.">
+<meta property="og:type" content="website">
+<meta property="og:image" content="img/og.jpg">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="theme-color" content="#0d1020">
+<link rel="icon" type="image/png" sizes="64x64" href="img/icon-64.png">
+<link rel="icon" type="image/png" sizes="192x192" href="img/icon-192.png">
+<link rel="apple-touch-icon" href="img/icon-192.png">
+<link rel="preload" href="fonts/Cinzel-Medium.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="img/hero.jpg" as="image">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+
+<header class="topbar" id="top">
+  <a class="brand" href="#top"><img src="img/icon-64.png" alt="" width="32" height="32"> Memory Palace</a>
+  <nav>
+    <a href="#idea">The idea</a>
+    <a href="#tour">Tour</a>
+    <a href="#gallery">Pictures</a>
+    <a href="#news">What's new</a>
+    <a href="#faq">Questions</a>
+    <a class="btn btn-small" href="#download">Download</a>
+  </nav>
+</header>
+
+<section class="hero">
+  <div class="hero-img" style="background-image:url(img/hero.jpg)"></div>
+  <div class="hero-shade"></div>
+  <div class="hero-text">
+    <p class="kicker">Free &amp; open source &middot; for Windows</p>
+    <h1>Memory Palace</h1>
+    <p class="tagline">Your photos, raised as a place you can walk through.</p>
+    <p class="lead">Point it at your picture folder. It builds a palace around it: an entrance hall of brass and marble, galleries with gilt frames and picture lights, a hall for every year, and a world map whose doors open onto the places you have been.</p>
+    <div class="cta">
+      <a class="btn btn-gold" href="https://github.com/ArndRosemeier/MemoryPalace/releases/latest/download/MemoryPalace-Setup.exe" data-download>
+        <span class="btn-main">Download for Windows</span>
+        <span class="btn-sub"><span data-version>Newest version</span> &middot; free</span>
+      </a>
+      <a class="btn btn-ghost" href="https://github.com/ArndRosemeier/MemoryPalace">Source on GitHub</a>
+    </div>
+    <p class="fine">Windows 10 or 11, 64-bit &middot; no account, no cloud, nothing uploaded</p>
+  </div>
+  <a class="scroll-cue" href="#idea" aria-label="Read on"><span></span></a>
+</section>
+
+<section class="idea" id="idea">
+  <div class="narrow">
+    <p class="kicker">An idea two and a half thousand years old</p>
+    <h2>We forget lists.<br>We remember places.</h2>
+    <p class="drop">The Greek poet Simonides noticed it first: a place stays in the mind long after a list has gone. Orators learned their speeches by walking, in their heads, through a familiar building and leaving one thought in each room. They called it the <em>method of loci</em>; we call it a memory palace.</p>
+    <p>Your photo library is a list. Tens of thousands of files called <code>IMG_4711</code>, in folders nobody opens, behind a scroll bar that never ends. The summer by the sea is in there somewhere, between a receipt and a screenshot.</p>
+    <p class="pull">Memory Palace turns that list back into a place. You do not scroll to a summer. You walk to it.</p>
+  </div>
+</section>
+
+<section class="tour" id="tour">
+  <article class="feature">
+    <figure class="shot"><img src="img/console.jpg" alt="The brass console in the entrance hall, with its name drum, cranks and lever" loading="lazy"></figure>
+    <div class="copy">
+      <p class="kicker">The entrance hall</p>
+      <h3>No menus. Machines.</h3>
+      <p>You arrive in a hall straight out of Jules Verne. A brass console stands on the rug: turn its cranks and the drum rolls through your folders, click the front plate to look inside one, pull the lever and the palace is raised around it.</p>
+      <p>Beside the bookshelves, the orrery and the telescope stands a settings machine of levers, gauges and a knife switch. There is not a dialog box in the building.</p>
+    </div>
+  </article>
+
+  <article class="feature flip">
+    <figure class="shot"><img src="img/gallery.jpg" alt="A gallery with deep gilt frames, picture lights, a bench and a rug" loading="lazy"></figure>
+    <div class="copy">
+      <p class="kicker">The galleries</p>
+      <h3>Every picture gets a wall</h3>
+      <p>Each room is a real gallery: deep gilt frames, a lamp over every picture, panelled walls, coffered ceilings, marble underfoot, a bench to sit on. The room's name stands on the wall in raised gilt letters, and every door has a brass plate that says where it leads.</p>
+      <p>Click a picture and you step up to it. Up close it shows at its full, original resolution; farther away, lighter copies keep the walk smooth however large the library.</p>
+    </div>
+  </article>
+
+  <article class="feature">
+    <figure class="shot"><img src="img/years.jpg" alt="The hall of years: a long hall with a door for every year" loading="lazy"></figure>
+    <div class="copy">
+      <p class="kicker">Three wings</p>
+      <h3>By folder, by month, by place</h3>
+      <p>Three doors lead out of the entrance hall. <strong>Folders</strong> keeps your own order: every folder a gallery, every subfolder a door. <strong>Months</strong> is a long hall of years with a door for each, and behind it a gallery for every month. <strong>Places</strong> is a hall with the world laid into its floor.</p>
+      <p>It works with any library: neatly sorted, sorted your own way, or one big heap of pictures. Dates and places come from the pictures themselves.</p>
+    </div>
+  </article>
+
+  <article class="feature flip">
+    <figure class="shot"><img src="img/wallmap.jpg" alt="A world map on the wall of the Places hall, with an area marked in gilt" loading="lazy"></figure>
+    <div class="copy">
+      <p class="kicker">The Places hall</p>
+      <h3>Walk to where it happened</h3>
+      <p>A great world map hangs on the wall, painted from Natural Earth: lapis seas, cream land, brass coasts and rivers. Zoom with the wheel until the towns appear, drag out an area, and that part of the world is laid into the floor.</p>
+      <p>Obelisk doors rise from the floor map wherever your pictures were taken, each named after its nearest town. Open one and you walk into a gallery of that place.</p>
+    </div>
+  </article>
+
+  <article class="feature">
+    <figure class="shot"><img src="img/edit.jpg" alt="Shaping a room: a wall selected, with finishes to choose from" loading="lazy"></figure>
+    <div class="copy">
+      <p class="kicker">Make it yours</p>
+      <h3>Shape the rooms from inside</h3>
+      <p>Press Tab and the room becomes clay. Push a wall back, drag a corner, raise the ceiling, carve a nook for a favourite picture. Choose the finishes for walls, floor and ceiling from a strip of swatches: oxblood, lapis, marble, stone, wood.</p>
+      <p>Ctrl+Z takes a step back. Every change is kept, so the palace is the way you left it next time.</p>
+    </div>
+  </article>
+
+  <article class="feature flip">
+    <figure class="shot"><img src="img/tunnel.jpg" alt="The endless gallery shown while a folder is read for the first time" loading="lazy"></figure>
+    <div class="copy">
+      <p class="kicker">Fast</p>
+      <h3>A slow walk once, then at once</h3>
+      <p>The first time you open a folder, you walk slowly down an endless gallery whose walls fill with your pictures as they are found. From then on the palace opens at once from its index, and new pictures are found quietly in the background.</p>
+      <p>Videos hang among the photos with a play button and play on the wall, with sound. iPhone Live Photos are paired with their picture, never shown twice.</p>
+    </div>
+  </article>
+</section>
+
+<section class="promise">
+  <div class="promise-grid">
+    <div>
+      <h4>Read only</h4>
+      <p>Your folder is only ever read. Nothing in it is written, moved or renamed. What the palace learns lives in its own index in your user folder.</p>
+    </div>
+    <div>
+      <h4>Private</h4>
+      <p>No account, no cloud, no upload, no tracking. The program does not go online at all. Your pictures stay on your PC.</p>
+    </div>
+    <div>
+      <h4>Free, for good</h4>
+      <p>MIT licence. No trial, no subscription, no adverts. Read the code, change it, share it.</p>
+    </div>
+    <div>
+      <h4>Your formats</h4>
+      <p>JPEG, PNG, WebP and the iPhone's HEIC; MOV, MP4 and M4V videos. Up close, full resolution.</p>
+    </div>
+  </div>
+</section>
+
+<section class="gallery" id="gallery">
+  <div class="narrow center">
+    <p class="kicker">Pictures from the palace</p>
+    <h2>Have a look round</h2>
+    <p>Straight from the program, nothing painted over. Click to see them large.</p>
+  </div>
+  <div class="grid" data-lightbox>
+    <a href="img/hero.jpg"><img src="img/hero-s.jpg" alt="The entrance hall" loading="lazy"><span>The entrance hall</span></a>
+    <a href="img/machine.jpg"><img src="img/machine-s.jpg" alt="The settings machine" loading="lazy"><span>The settings machine</span></a>
+    <a href="img/gallery.jpg"><img src="img/gallery-s.jpg" alt="A gallery" loading="lazy"><span>A gallery</span></a>
+    <a href="img/closeup.jpg"><img src="img/closeup-s.jpg" alt="Up close" loading="lazy"><span>Up close, at full resolution</span></a>
+    <a href="img/years.jpg"><img src="img/years-s.jpg" alt="The hall of years" loading="lazy"><span>The hall of years</span></a>
+    <a href="img/floormap.jpg"><img src="img/floormap-s.jpg" alt="The floor map" loading="lazy"><span>Europe, laid into the floor</span></a>
+    <a href="img/towns.jpg"><img src="img/towns-s.jpg" alt="Town names on the wall map" loading="lazy"><span>Zoomed in: the towns appear</span></a>
+    <a href="img/title.jpg"><img src="img/title-s.jpg" alt="A room name in gilt letters" loading="lazy"><span>Every room has its name in gilt</span></a>
+    <a href="img/edit.jpg"><img src="img/edit-s.jpg" alt="Shaping a room" loading="lazy"><span>Shaping a room</span></a>
+  </div>
+</section>
+
+<section class="how">
+  <div class="narrow center">
+    <p class="kicker">Three steps</p>
+    <h2>From folder to palace</h2>
+  </div>
+  <ol class="steps">
+    <li><span class="num">I</span><h4>Install</h4><p>Download the installer and run it. It installs just for you, without asking for an administrator.</p></li>
+    <li><span class="num">II</span><h4>Choose</h4><p>Turn the console's drum to your picture folder and pull the lever. Any folder will do, on any drive.</p></li>
+    <li><span class="num">III</span><h4>Walk</h4><p>WASD to walk, the right mouse button to look round, a click to step up to a picture. Home brings you back to the hall.</p></li>
+  </ol>
+  <div class="keys">
+    <div><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd><span>walk</span></div>
+    <div><kbd>Shift</kbd><span>faster</span></div>
+    <div><kbd>Q</kbd><kbd>E</kbd><span>turn</span></div>
+    <div><kbd>Right mouse</kbd><span>look round</span></div>
+    <div><kbd>Click</kbd><span>step up to a picture</span></div>
+    <div><kbd>Tab</kbd><span>shape the room</span></div>
+    <div><kbd>Ctrl</kbd><kbd>Z</kbd><span>undo</span></div>
+    <div><kbd>Home</kbd><span>entrance hall</span></div>
+  </div>
+</section>
+
+<section class="download" id="download">
+  <div class="download-card">
+    <img class="medallion" src="img/icon-192.png" alt="" width="120" height="120">
+    <h2>Download Memory Palace</h2>
+    <p class="version-line"><span data-version>The newest version</span><span data-date></span></p>
+    <a class="btn btn-gold btn-big" href="https://github.com/ArndRosemeier/MemoryPalace/releases/latest/download/MemoryPalace-Setup.exe" data-download>
+      <span class="btn-main">Download for Windows</span>
+      <span class="btn-sub">Installer, 64-bit<span data-size></span></span>
+    </a>
+    <p class="small"><a href="https://github.com/ArndRosemeier/MemoryPalace/releases">All versions</a> &middot; <a href="https://github.com/ArndRosemeier/MemoryPalace">Source code</a> &middot; <a href="https://github.com/ArndRosemeier/MemoryPalace/blob/main/LICENSE">MIT licence</a></p>
+
+    <div class="needs">
+      <div>
+        <h4>You need</h4>
+        <ul>
+          <li>Windows 10 or 11, 64-bit</li>
+          <li>A graphics card from the last eight years or so, with Vulkan or DirectX 12 (any recent NVIDIA, AMD or Intel)</li>
+          <li>A current graphics driver</li>
+        </ul>
+      </div>
+      <div>
+        <h4>Good to know</h4>
+        <ul>
+          <li><strong>"Windows protected your PC"?</strong> The installer is not yet signed with a paid certificate, so Windows SmartScreen asks first. Click <em>More info</em>, then <em>Run anyway</em>.</li>
+          <li><strong>iPhone videos</strong> (HEVC) play once Microsoft's <a href="https://apps.microsoft.com/detail/9n4wgh0z6vhq">HEVC Video Extensions</a> are installed from the Microsoft Store. Other videos play out of the box.</li>
+        </ul>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section class="news" id="news">
+  <div class="narrow">
+    <p class="kicker">It grows every day</p>
+    <h2>What's new</h2>
+    <p>Every update gets a version number one step up and a line here. The same list is in the program, behind the small button under the home medallion.</p>
+    <div class="changelog" data-changelog>
+      <p class="muted">The list is loaded from GitHub. <a href="https://github.com/ArndRosemeier/MemoryPalace/blob/main/CHANGELOG.md">Read it there</a>.</p>
+    </div>
+  </div>
+</section>
+
+<section class="faq" id="faq">
+  <div class="narrow">
+    <p class="kicker">Questions</p>
+    <h2>Before you ask</h2>
+    <details><summary>Does it change or move my pictures?</summary><p>Never. The folder is only read. What the palace learns about your pictures (sizes, dates, places, room shapes) is kept in an index in <code>%LOCALAPPDATA%\MemoryPalace</code>, not next to your pictures.</p></details>
+    <details><summary>Does anything go to the internet?</summary><p>No. The program has no account, no cloud and no telemetry, and does not go online. The maps and town names are built in.</p></details>
+    <details><summary>My folders are a mess. Does it still work?</summary><p>Yes. The layout does not depend on any folder scheme. The Months wing sorts by the date in each picture, the Places wing by where it was taken (from the picture's GPS data), and the Folders wing simply follows whatever order you have, or none.</p></details>
+    <details><summary>How many pictures can it take?</summary><p>Tens of thousands. Big groups are split into several rooms and halls, only the rooms around you are built, and pictures far away are shown as small copies until you come near.</p></details>
+    <details><summary>Why does Windows warn me about the installer?</summary><p>Windows SmartScreen warns about programs that are not signed with a paid code signing certificate. The program is open source and built in public on GitHub, from the code you can read there. Click <em>More info</em>, then <em>Run anyway</em>.</p></details>
+    <details><summary>What about Mac and Linux?</summary><p>Windows comes first. The palace is written in Rust on a cross-platform engine and already builds on macOS and Linux from source; installers for them may follow.</p></details>
+    <details><summary>How do I remove it?</summary><p>Through Windows' <em>Installed apps</em>, like any program. Your pictures are untouched. The index stays in <code>%LOCALAPPDATA%\MemoryPalace</code> so a reinstall opens at once; delete that folder to remove it too.</p></details>
+    <details><summary>Who makes it?</summary><p>Arnd Rosemeier, on his own game engine (<a href="https://github.com/ArndRosemeier/Engine">the Engine</a>, Rust and wgpu). Ideas, bug reports and pull requests are welcome on <a href="https://github.com/ArndRosemeier/MemoryPalace/issues">GitHub</a>.</p></details>
+  </div>
+</section>
+
+<footer class="foot">
+  <img src="img/icon-64.png" alt="" width="40" height="40">
+  <p>Memory Palace &middot; free and open source under the MIT licence</p>
+  <p class="small">Built on <a href="https://github.com/ArndRosemeier/Engine">the Engine</a> &middot; maps from <a href="https://www.naturalearthdata.com/">Natural Earth</a> &middot; fonts Cinzel, Alegreya Sans and IM Fell English (SIL Open Font License)</p>
+</footer>
+
+<div class="lightbox" hidden><button class="lb-close" aria-label="Close">&times;</button><button class="lb-prev" aria-label="Previous">&lsaquo;</button><img alt=""><button class="lb-next" aria-label="Next">&rsaquo;</button><p class="lb-cap"></p></div>
+
+<script src="site.js" defer></script>
+</body>
+</html>

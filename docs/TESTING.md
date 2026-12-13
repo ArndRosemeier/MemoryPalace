@@ -226,3 +226,18 @@ See the landing sections below.
 - `PALACE_TOUR=1 PALACE_TIMING=1` (+ `ENGINE_CPU_TRACE=1`): steps into 16 rooms 2 s apart and
   prints build times and long frames. Here: 10-30 ms per room, the Months hall 137 ms, the
   furnished entrance hall 194 ms (furnishing).
+
+## Landing 14 (website and Windows installer), 2026-12-13
+
+- CI `windows-installer` run 49148959300 (0.108): release build with `--features windowed` and a static
+  CRT in 7 min, DXC v1.10.2611 bundled, Inno Setup 6.7.1, silent per-user install, all files in place,
+  release v0.108 published with `MemoryPalace-Setup.exe` (40 MB).
+- Smoke start of the installed exe on the runner (WARP, DirectX 12 with the bundled DXC): fails with a
+  wgpu panic, "Sampler buffer of group SamplerIndexBufferKey { group: 0 } not bound to a register".
+  PCs with a Vulkan driver (wgpu's first choice) do not take this path; the step is continue-on-error.
+- `cargo test --release`: 71 passed (places.bin now built in).
+- Site checked in headless Chromium at 1440x900 and 390x844: every image loads, the picture viewer
+  opens, "What's new" fills from GitHub; the release API was rate limited from the container, so the
+  buttons kept their fallback text (they link to the newest release either way).
+- Screenshots: the palace built from a folder of 70 Engine scene renders (with dates and GPS) at
+  1920x1080, `tools/shoot_views.sh` views hall, hallwide, machine, gallery, closeup, title, edit, map.

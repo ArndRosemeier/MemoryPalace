@@ -2,6 +2,10 @@
 
 Newest first. Every push to main adds one entry: `python tools/bump_version.py "what it brings"`.
 
+## 0.111 (2026-12-13)
+
+- A website for the palace (site/ in the source): what it is, pictures from the palace, the download and what's new
+
 ## 0.110 (2026-12-13)
 
 - Looking closely at a picture or video is rock steady: the frame edges no longer flicker
