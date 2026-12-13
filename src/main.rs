@@ -88,6 +88,9 @@ struct App {
     pending_first: Option<Library>,
     props: std::rc::Rc<palace::Props>,
     editor: editor::Editor,
+    /// Most doorways in one frame that showed nothing beyond them for want
+    /// of engine views (verify report).
+    most_over_budget: u32,
 }
 
 fn main() -> EngineResult<()> {
@@ -106,6 +109,7 @@ fn main() -> EngineResult<()> {
         pending_first: None,
         props: std::rc::Rc::new(palace::Props::load()?),
         editor: editor::Editor::default(),
+        most_over_budget: 0,
     };
     let settings = Settings::default().window(1600, 900).vsync(false);
     Engine::run_with_settings("Memory palace", settings, move |world, frame| app.frame(world, frame))
@@ -330,6 +334,9 @@ impl App {
         world.report("shown_large", s.large);
         world.report("shown_full", s.full);
         world.report("failed", s.failed);
+        let over = world.occlusion_stats().doorways_over_budget;
+        self.most_over_budget = self.most_over_budget.max(over);
+        world.report("doorways_over_budget_most", self.most_over_budget);
         world.check("eye is finite", eye.is_finite());
         world.check("visitor is inside a room", palace.room_at(walker.feet).is_some());
         Ok(())

@@ -4,6 +4,9 @@ One screen, overwritten in place.
 
 ## Now
 
+- 2026-12-13: Arnd's library crashed after its first scan (too many doorway views). Fixed: portal
+  recursion 1 in the app, Engine #388 (view budget instead of a panic), and `plan_room` no longer
+  panics. Waiting for Arnd to try start.bat again.
 - M1 and look pass 1 are on `main` (Arnd: "please always push to main, i do not do git").
 - M2 room editing landed: Tab, click to select (outline on hover), wheel moves walls,
   corners, ceiling and nooks away or towards you, Ctrl+Z, finishes strip for walls, floor
