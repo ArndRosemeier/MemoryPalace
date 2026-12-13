@@ -57,14 +57,16 @@ struct Scan {
 }
 
 impl Scan {
-    /// `fresh`: read every file again (a rescan), not only new and changed ones.
+    /// `fresh`: a rescan: a new index from scratch (room shapes kept), every
+    /// file read again.
     fn start(root: PathBuf, db: PathBuf, fresh: bool) -> EngineResult<Scan> {
         let progress = Arc::new(AtomicUsize::new(0));
         let found = Arc::new(Mutex::new(Vec::new()));
         let result = Arc::new(Mutex::new(None));
         let (p, f, r) = (progress.clone(), found.clone(), result.clone());
         engine::parallel::spawn_background("library-scan", move || {
-            let out = Index::open(&db).and_then(|index| Library::scan(&root, &index, fresh, &p, &f));
+            let index = if fresh { Index::rebuild(&db) } else { Index::open(&db) };
+            let out = index.and_then(|index| Library::scan(&root, &index, fresh, &p, &f));
             *r.lock().expect("scan result lock") = Some(out);
         })
         .map_err(|e| EngineError::InvalidValue(format!("cannot start the library scan: {e}")))?;
@@ -528,7 +530,7 @@ impl App {
             frame.ui.text_styled(Anchor::TopRight, format!("Loading {loading} pictures"), 14.0, rgb(190, 180, 165));
         }
         if rescan.is_some() {
-            let what = if self.full_rescan { "Reading every file again..." } else { "Looking for changes..." };
+            let what = if self.full_rescan { "Rescan: building the index anew..." } else { "Looking for changes..." };
             frame.ui.text_styled(Anchor::TopRight, what, 14.0, rgb(190, 180, 165));
         }
         if self.rescan_done > 0.0 {

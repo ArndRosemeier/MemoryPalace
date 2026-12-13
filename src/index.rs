@@ -34,6 +34,39 @@ impl Index {
         Self::with(db)
     }
 
+    /// Throw the index away and start a new one (the rescan, a failsafe for
+    /// a database that an older or newer version left behind). The old file
+    /// is kept beside it as `<name>.bak`; the room shapes the visitor made are
+    /// carried over when they can still be read (else they stay in the .bak).
+    pub fn rebuild(path: &Path) -> Result<Index, String> {
+        let rooms = Index::open(path).and_then(|ix| ix.rooms()).unwrap_or_default();
+        let side = |ext: &str| -> PathBuf {
+            let mut s = path.as_os_str().to_owned();
+            s.push(ext);
+            PathBuf::from(s)
+        };
+        if path.exists() {
+            std::fs::copy(path, side(".bak")).map_err(|e| format!("cannot keep a copy of {}: {e}", path.display()))?;
+        }
+        let gone = [path.to_path_buf(), side("-wal"), side("-shm")].iter().all(|p| !p.exists() || std::fs::remove_file(p).is_ok());
+        let ix = if gone {
+            Index::open(path)?
+        } else {
+            // Still open elsewhere (Windows keeps open files): empty it in place.
+            let db = Connection::open(path).map_err(|e| format!("cannot open index {}: {e}", path.display()))?;
+            db.execute_batch("PRAGMA writable_schema = OFF; DROP TABLE IF EXISTS files; DROP TABLE IF EXISTS rooms; PRAGMA user_version = 0;")
+                .map_err(|e| format!("cannot empty index {}: {e}", path.display()))?;
+            Self::with(db)?
+        };
+        ix.batch(|ix| {
+            for (key, shape) in &rooms {
+                ix.put_room(key, shape)?;
+            }
+            Ok(())
+        })?;
+        Ok(ix)
+    }
+
     #[cfg(test)]
     pub fn in_memory() -> Result<Index, String> {
         Self::with(Connection::open_in_memory().map_err(|e| e.to_string())?)
@@ -239,6 +272,26 @@ pub fn fnv(bytes: &[u8]) -> u64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_rebuild_starts_over_but_keeps_room_shapes_and_a_copy() {
+        let dir = std::env::temp_dir().join(format!("palace-rebuild-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("index.sqlite");
+        {
+            let ix = Index::open(&path).unwrap();
+            ix.put_unreadable(Path::new("x.jpg"), 1, 1, "broken").unwrap();
+            ix.put_room("Entrance hall", "{}").unwrap();
+            // A database from another version.
+            ix.db.pragma_update(None, "user_version", 99).unwrap();
+        }
+        let ix = Index::rebuild(&path).unwrap();
+        assert!(ix.is_empty().unwrap(), "no file rows survive");
+        assert_eq!(ix.rooms().unwrap(), vec![("Entrance hall".to_string(), "{}".to_string())]);
+        assert!(dir.join("index.sqlite.bak").exists(), "the old file is kept");
+        drop(ix);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn room_shapes_are_kept_by_key() {

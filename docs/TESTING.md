@@ -24,6 +24,7 @@
 | `plan::tests::triangulates_an_l_shape` | floors of any polygon |
 | `walker::tests::walls_stop_the_walker` | the visitor cannot walk through walls |
 | `library::tests::*` | kinds by extension, date maths; a rescan reads every file again |
+| `index::tests::a_rebuild_starts_over_but_keeps_room_shapes_and_a_copy` | the rescan's new database: no old rows, room shapes kept, a .bak beside it |
 | `geo::tests::*` | projection, zoom about the feet, a continent is one door zoomed out and splits zoomed in, same zoom same doors |
 | `worldmap::tests::*` | the packed map loads; a painting has sea and land |
 | `places::tests::pictures_take_the_name_of_the_town_they_were_taken_in` | doors are named after towns, not the open sea |

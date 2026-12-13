@@ -698,7 +698,7 @@ impl Console {
             Control::Lever => match self.browser.chosen() {
                 Some(p) if Some(&p) == self.current.as_ref() => {
                     format!(
-                        "\"{}\" is open now\nPull: offers to read every file again (rescan)",
+                        "\"{}\" is open now\nPull: offers a rescan (a new index, every file read again)",
                         p.file_name().map_or_else(|| p.display().to_string(), |n| n.to_string_lossy().into_owned())
                     )
                 }
@@ -817,7 +817,8 @@ impl Console {
                 .inner_margin(egui::Margin::symmetric(14, 10))
                 .show(ui, |ui| {
                     ui.label(egui::RichText::new(format!("{name} is open and up to date.")).size(16.0).color(ink));
-                    ui.label(egui::RichText::new("Read every file again (rescan)?").size(16.0).color(ink));
+                    ui.label(egui::RichText::new("Rescan: build its index anew and read every file again?").size(16.0).color(ink));
+                    ui.label(egui::RichText::new("Your room shapes are kept.").size(14.0).color(egui::Color32::from_rgb(200, 184, 150)));
                     ui.add_space(6.0);
                     ui.horizontal(|ui| {
                         let button = |t: &str| {
