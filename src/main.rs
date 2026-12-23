@@ -21,6 +21,7 @@ mod editor;
 mod engrave;
 mod furnish;
 mod geo;
+mod guard;
 mod hud;
 mod images;
 mod index;
@@ -315,6 +316,7 @@ impl App {
 
     fn frame(&mut self, world: &mut World, frame: &Frame) -> EngineResult<()> {
         if frame.first {
+            guard::install();
             hud::install_fonts(frame.ui.ctx());
             setup_scene(world);
             // The close button saves where the visitor stands first.
@@ -487,7 +489,10 @@ impl App {
 
     fn enter_palace(&mut self, world: &mut World, lib: Library, rescan: Option<Scan>) -> EngineResult<Stage> {
         if let (true, Some(root)) = (lib.media.is_empty(), &self.root) {
-            self.notice = Some(format!("No photos or videos found in {}", root.display()));
+            self.notice = Some(match lib.unreadable.first() {
+                None => format!("No photos or videos found in {}", root.display()),
+                Some((_, why)) => format!("No photo or video could be read in {}: {why}", root.display()),
+            });
         }
         let mut palace = Box::new(Palace::new(lib, self.cache.clone(), self.props.clone()));
         palace.ensure_around(world, Tree::ROOT)?;
@@ -532,7 +537,12 @@ impl App {
         let min_time = if self.demo { 6.0 } else { 0.0 };
         if self.fade.is_none() && frame.time - started >= min_time {
             if let Some(result) = scan.take() {
-                let lib = result.map_err(|e| EngineError::InvalidValue(format!("cannot read the folder: {e}")))?;
+                // A folder that cannot be read at all opens an empty hall
+                // that says why; the console chooses another.
+                let lib = result.unwrap_or_else(|e| {
+                    let root = self.root.clone().unwrap_or_default();
+                    Library { unreadable: vec![(root.clone(), e)], root, media: Vec::new() }
+                });
                 if scan.fresh {
                     // Say what the rescan did, on screen and in the cache folder's scan.log.
                     let line = format!(
@@ -820,8 +830,9 @@ impl App {
         let node = palace.node(palace.current);
         frame.ui.text_styled(Anchor::TopLeft, &node.name, 22.0, rgb(250, 238, 210));
         frame.ui.text_styled(Anchor::TopLeft, format!("{} pictures here", node.items.len()), 14.0, rgb(200, 190, 175));
-        if !palace.lib.unreadable.is_empty() {
-            frame.ui.text_styled(Anchor::TopLeft, format!("{} files could not be read", palace.lib.unreadable.len()), 14.0, rgb(255, 170, 150));
+        if let Some((first, why)) = palace.lib.unreadable.first() {
+            let line = format!("{} files or folders could not be read: {} ({why})", palace.lib.unreadable.len(), first.display());
+            frame.ui.text_styled(Anchor::TopLeft, line, 14.0, rgb(255, 170, 150));
         }
         if palace.stats.no_poster > 0 {
             let why = palace.stats.no_poster_why.as_deref().unwrap_or("");

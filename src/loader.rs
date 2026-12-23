@@ -120,7 +120,7 @@ fn work(shared: &Arc<(Mutex<Shared>, Condvar)>, cache: &std::path::Path) {
                 s = cv.wait(s).expect("loader lock");
             }
         };
-        let result = images::load(&req.path, req.kind, cache, &req.rel, req.bytes, req.time, req.tier);
+        let result = crate::guard::catch(|| images::load(&req.path, req.kind, cache, &req.rel, req.bytes, req.time, req.tier));
         let mut s = lock.lock().expect("loader lock");
         s.busy -= 1;
         s.done.push(Done { key: req.key, tier: req.tier, result });

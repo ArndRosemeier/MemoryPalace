@@ -68,8 +68,8 @@ impl Media {
 pub struct Library {
     pub root: PathBuf,
     pub media: Vec<Media>,
-    /// Files with a media extension that could not be read, and why. They
-    /// are shown in the entrance hall, never dropped silently.
+    /// Files with a media extension, and folders, that could not be read,
+    /// and why. The HUD counts them, never dropped silently.
     pub unreadable: Vec<(PathBuf, String)>,
 }
 
@@ -97,6 +97,12 @@ impl Library {
     /// files looked at. Files are visited in path order, so the same folder
     /// gives the same library every time. `fresh` (a rescan) reads every
     /// file again, whatever the index knows.
+    ///
+    /// A file or folder the system will not let us read (no permission,
+    /// locked, gone offline) is listed as unreadable and the scan goes on;
+    /// only a root that cannot be read at all is an error. Such an entry is
+    /// tried again by every scan ([`RETRY`]), since access can come back
+    /// without the file changing.
     pub fn scan(root: &Path, index: &Index, fresh: bool, progress: &AtomicUsize, found: &std::sync::Mutex<Vec<Media>>) -> Result<Library, String> {
         if !root.is_dir() {
             return Err(format!("media folder {} does not exist or is not a folder", root.display()));
@@ -104,13 +110,28 @@ impl Library {
         // (path, kind, size, modified, born): born is when the file says it was
         // made, the time a picture without a capture date sorts by.
         let mut files: Vec<(PathBuf, Kind, u64, i64, i64)> = Vec::new();
+        let mut blocked: std::collections::BTreeMap<PathBuf, String> = std::collections::BTreeMap::new();
         for entry in walkdir::WalkDir::new(root).sort_by_file_name() {
-            let entry = entry.map_err(|e| format!("cannot read {}: {e}", root.display()))?;
+            let entry = match entry {
+                Ok(e) => e,
+                Err(e) if e.depth() == 0 => return Err(reason(&e)),
+                Err(e) => {
+                    let at = e.path().map_or_else(|| PathBuf::from("(a folder that stopped answering)"), |p| rel(root, p));
+                    blocked.insert(at, reason(&e));
+                    continue;
+                }
+            };
             if !entry.file_type().is_file() {
                 continue;
             }
             let Some(kind) = Kind::of(entry.path()) else { continue };
-            let meta = entry.metadata().map_err(|e| format!("cannot read {}: {e}", entry.path().display()))?;
+            let meta = match entry.metadata() {
+                Ok(m) => m,
+                Err(e) => {
+                    blocked.insert(rel(root, entry.path()), reason(&e));
+                    continue;
+                }
+            };
             files.push((entry.path().to_path_buf(), kind, meta.len(), mtime_of(&meta), born_of(&meta)));
         }
         // Live Photos: a video with the same stem as a photo in the same
@@ -138,7 +159,12 @@ impl Library {
         progress.fetch_add(files.len() - todo.len(), Ordering::Relaxed);
         let read = parallel_map(todo.len(), |j| {
             let (path, kind, size, _, _) = &files[todo[j]];
-            let r = read_media(root, path, *kind, *size);
+            // A damaged file may trip a bug in a decoder: that file is
+            // unreadable, the scan goes on.
+            let r = crate::guard::catch(|| read_media(root, path, *kind, *size)).map_err(|e| match no_access(path) {
+                Some(why) => (why, true),
+                None => (e, false),
+            });
             progress.fetch_add(1, Ordering::Relaxed);
             if let Ok(m) = &r {
                 if m.kind != Kind::Video {
@@ -158,19 +184,23 @@ impl Library {
                         ix.put(&m, *mtime)?;
                         known[i] = Some(Known::Media(m));
                     }
-                    Err(e) => {
-                        ix.put_unreadable(&rel(root, path), *size, *mtime, &e)?;
+                    Err((e, retry)) => {
+                        ix.put_unreadable(&rel(root, path), *size, if retry { RETRY } else { *mtime }, &e)?;
                         known[i] = Some(Known::Unreadable(e));
                     }
                 }
             }
+            for (at, why) in &blocked {
+                ix.put_unreadable(at, 0, RETRY, why)?;
+            }
             Ok(())
         })?;
-        let present: std::collections::HashSet<String> = files.iter().map(|(p, _, _, _, _)| crate::index::key(&rel(root, p))).collect();
+        let mut present: std::collections::HashSet<String> = files.iter().map(|(p, _, _, _, _)| crate::index::key(&rel(root, p))).collect();
+        present.extend(blocked.keys().map(|p| crate::index::key(p)));
         index.forget_missing(&present)?;
 
         let mut media = Vec::new();
-        let mut unreadable = Vec::new();
+        let mut unreadable: Vec<(PathBuf, String)> = blocked.into_iter().collect();
         for (i, k) in known.into_iter().enumerate() {
             match k.expect("every file was looked up or read") {
                 Known::Media(mut m) => {
@@ -200,6 +230,23 @@ impl Library {
 fn drop_live_halves(media: &mut Vec<Media>) {
     let halves: std::collections::HashSet<PathBuf> = media.iter().filter_map(|m| m.live.clone()).collect();
     media.retain(|m| !halves.contains(&m.rel));
+}
+
+/// The modification time stored for what could not be accessed: no file has
+/// it, so the index never trusts the row and the next scan tries again.
+const RETRY: i64 = -1;
+
+/// Why the walk could not go on at one entry, without the path (it is kept
+/// beside the reason).
+fn reason(e: &walkdir::Error) -> String {
+    e.io_error().map_or_else(|| e.to_string(), |io| format!("no access: {io}"))
+}
+
+/// Why the system does not let us read this file, if it does not (a file
+/// kept online or locked by another program may open and fail on reading).
+fn no_access(path: &Path) -> Option<String> {
+    let read = std::fs::File::open(path).and_then(|mut f| std::io::Read::read(&mut f, &mut [0u8; 1]));
+    read.err().map(|e| format!("no access: {e}"))
 }
 
 fn mtime_of(meta: &std::fs::Metadata) -> i64 {
@@ -359,6 +406,56 @@ mod tests {
         assert_eq!(read(false), 0, "a known file comes from the index");
         assert_eq!(read(true), 1, "a rescan reads it again");
         drop(index);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_damaged_file_is_listed_and_the_rest_is_read() {
+        let dir = std::env::temp_dir().join(format!("palace-damaged-{}", std::process::id()));
+        let media = dir.join("media");
+        std::fs::create_dir_all(&media).unwrap();
+        image::RgbImage::new(4, 4).save(media.join("good.jpg")).unwrap();
+        for name in ["bad.jpg", "bad.heic", "bad.mov", "empty.png"] {
+            std::fs::write(media.join(name), if name.starts_with("bad") { &b"not what it says"[..] } else { b"" }).unwrap();
+        }
+        let index = Index::open(&dir.join("index.db")).unwrap();
+        let lib = Library::scan(&media, &index, false, &AtomicUsize::new(0), &Default::default()).unwrap();
+        assert_eq!((lib.media.len(), lib.unreadable.len()), (1, 4));
+        drop(index);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn what_cannot_be_accessed_is_listed_and_tried_again() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = std::env::temp_dir().join(format!("palace-blocked-{}", std::process::id()));
+        let media = dir.join("media");
+        let (shut, locked) = (media.join("b-shut"), media.join("c-locked.jpg"));
+        std::fs::create_dir_all(&shut).unwrap();
+        for p in [media.join("a.jpg"), shut.join("in.jpg"), locked.clone(), media.join("d.jpg")] {
+            image::RgbImage::new(4, 4).save(p).unwrap();
+        }
+        let allow = |p: &Path, mode: u32| std::fs::set_permissions(p, std::fs::Permissions::from_mode(mode)).unwrap();
+        allow(&shut, 0);
+        allow(&locked, 0);
+        // Root may read everything: nothing to see there.
+        if std::fs::read_dir(&shut).is_err() {
+            let index = Index::open(&dir.join("index.db")).unwrap();
+            let scan = || Library::scan(&media, &index, false, &AtomicUsize::new(0), &Default::default()).unwrap();
+            let lib = scan();
+            let names: Vec<String> = lib.unreadable.iter().map(|(p, _)| p.display().to_string()).collect();
+            assert_eq!(lib.media.len(), 2, "the files round them are read");
+            assert_eq!(names, ["b-shut", "c-locked.jpg"]);
+            assert!(lib.unreadable.iter().all(|(_, why)| why.starts_with("no access")), "{:?}", lib.unreadable);
+            let kept = Library::from_index(&media, &index).unwrap().unwrap();
+            assert!(kept.same_as(&scan()), "the next start sees no change");
+            allow(&shut, 0o755);
+            allow(&locked, 0o644);
+            let lib = scan();
+            assert_eq!((lib.media.len(), lib.unreadable.len()), (4, 0), "access came back");
+        }
+        allow(&shut, 0o755);
         let _ = std::fs::remove_dir_all(&dir);
     }
 

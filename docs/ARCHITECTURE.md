@@ -38,6 +38,7 @@
 
 - `main.rs`: stages (first-visit loading walk, walking), fades, walking input, HUD, demo script (walk, then a scripted edit).
 - `library.rs`: media kinds, scan (walkdir, parallel header reads, Live Photo pairing), EXIF.
+- `guard.rs`: a decoder's panic on a damaged file becomes that file's error; wrap decoding on worker threads in `guard::catch`.
 - `index.rs`: SQLite index (rusqlite, WAL), cache folder location.
 - `layout.rs`: grouping into a tree: one wing per `Sort` (Folders, Months, Places) off the entrance hall, halls and galleries below; Months is a hall of years, each with its month galleries.
 - `geo.rs`: Web Mercator, the map view (centre, zoom about the feet) and the map hall's doors: pictures gathered by fixed nested cells, finer when zoomed in.

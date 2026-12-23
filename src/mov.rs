@@ -63,7 +63,7 @@ pub fn read(path: &Path) -> Result<MovInfo, String> {
             f.read_exact(&mut moov).map_err(|e| format!("video header cut short: {e}"))?;
             return parse_moov(&moov);
         }
-        at += size;
+        at = at.saturating_add(size);
     }
     Err("not a video file this app can read (no moov header)".into())
 }
@@ -87,7 +87,7 @@ fn boxes(data: &[u8]) -> impl Iterator<Item = (&[u8], &[u8])> {
         } else if size == 0 {
             size = data.len() - at;
         }
-        if size < header || at + size > data.len() {
+        if size < header || size > data.len() - at {
             return None;
         }
         let body = &data[at + header..at + size];
@@ -192,7 +192,7 @@ fn apple_keys(meta: &[u8]) -> Vec<(String, String)> {
             // data: type (1 = UTF-8), locale, value.
             if let Some(data) = child(item, b"data") {
                 if be32(data, 0) == Some(1) {
-                    out.push((name.clone(), String::from_utf8_lossy(&data[8..]).into_owned()));
+                    out.push((name.clone(), String::from_utf8_lossy(data.get(8..).unwrap_or_default()).into_owned()));
                 }
             }
         }
@@ -285,6 +285,23 @@ mod tests {
         assert_eq!(info.seconds, Some(4.0));
         let (la, lo) = info.gps.unwrap();
         assert!((la - 48.8935).abs() < 1e-9 && (lo - 8.7012).abs() < 1e-9);
+    }
+
+    #[test]
+    fn damaged_boxes_end_the_reading_without_a_panic() {
+        // A 64-bit size that would wrap round, after a sound box.
+        let mut wraps = bx(b"free", &[0; 8]);
+        wraps.extend_from_slice(&1u32.to_be_bytes());
+        wraps.extend_from_slice(b"free");
+        wraps.extend_from_slice(&u64::MAX.to_be_bytes());
+        assert_eq!(boxes(&wraps).count(), 1);
+        // A text value cut off right after its type.
+        let mut keys = vec![0u8; 8];
+        keys.extend_from_slice(&9u32.to_be_bytes());
+        keys.extend_from_slice(b"mdtak");
+        let mut meta = bx(b"keys", &keys);
+        meta.extend(bx(b"ilst", &bx(&1u32.to_be_bytes(), &bx(b"data", &1u32.to_be_bytes()))));
+        assert_eq!(apple_keys(&meta), [("k".to_string(), String::new())]);
     }
 
     #[test]

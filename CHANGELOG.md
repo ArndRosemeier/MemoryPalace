@@ -2,6 +2,11 @@
 
 Newest first. Every push to main adds one entry: `python tools/bump_version.py "what it brings"`.
 
+## 0.115 (2026-12-23)
+
+- Files and folders the palace may not read no longer end it: it lists them, shows why, and tries them again at the next start
+- A damaged photo or video no longer ends the palace: it is listed as unreadable
+
 ## 0.114 (2026-12-13)
 
 - Turning with the mouse or Q/E is smooth: the view eases into each turn instead of jumping

@@ -25,6 +25,10 @@
 | `plan::tests::triangulates_an_l_shape` | floors of any polygon |
 | `walker::tests::walls_stop_the_walker` | the visitor cannot walk through walls |
 | `library::tests::*` | kinds by extension, date maths; a rescan reads every file again |
+| `library::tests::what_cannot_be_accessed_is_listed_and_tried_again` | a blocked file or folder does not end the scan, and is read once access is back (needs a user who is not root) |
+| `library::tests::a_damaged_file_is_listed_and_the_rest_is_read` | damaged files are listed, the rest is read |
+| `guard::tests::a_panic_in_a_decoder_is_an_error_for_that_file` | a decoder bug does not end the app |
+| `mov::tests::damaged_boxes_end_the_reading_without_a_panic` | broken video headers |
 | `index::tests::a_rebuild_starts_over_but_keeps_room_shapes_and_a_copy` | the rescan's new database: no old rows, room shapes kept, a .bak beside it |
 | `geo::tests::*` | projection, zoom about the feet, a continent is one door zoomed out and splits zoomed in, same zoom same doors |
 | `worldmap::tests::*` | the packed map loads; a painting has sea and land |
@@ -245,3 +249,13 @@ See the landing sections below.
   1920x1080, `tools/shoot_views.sh` views hall, hallwide, machine, gallery, closeup, title, edit, map.
 
 - Entrance hall editing: `PALACE_VIEW=hall PALACE_HALL_EDIT=1` pushes the wall ahead out twice at 3 s, then in three times: the reports `hall_edit_0..4` read ok until the hall would be smaller than built, then "The entrance hall cannot get smaller than it was built"; the console and furniture follow (shots 170, 250, 420). Use a fresh `PALACE_CACHE`: shapes are saved.
+
+## Landing 15 (files without access), 2026-12-23
+
+- `cargo test --release`: 78 passed; clippy `-D warnings` and fmt clean. The container runs as root, who may
+  read everything, so `library::tests` were also run as `nobody` (`setpriv --reuid=65534`): passed.
+- Verify `PALACE_VIEW=hall` as `nobody` on a folder with a blocked `System Volume Information`, a blocked
+  subfolder, a blocked photo and two damaged files. Before: "the game returned an error: cannot read the
+  folder" at frame 1. After: passed, 8 pictures, 5 listed as unreadable. On a root without access: passed, the hall
+  says why.
+- Not run: Windows (the walk reports refused folders the same way there), Arnd's library.
